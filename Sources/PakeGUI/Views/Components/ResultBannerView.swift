@@ -11,17 +11,17 @@ struct ResultBannerView: View {
             EmptyView()
 
         case .success(let outputs, let duration):
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 // 顶部状态提示
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
-                        .font(.title2)
+                        .font(.title3)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text("构建成功！")
-                                .font(.headline)
+                                .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
                             Text("耗时: \(String(format: "%.1f", duration))s")
                                 .font(.caption)
@@ -39,13 +39,13 @@ struct ResultBannerView: View {
                 if let installedPath = task.installedAppPath {
                     HStack(spacing: 10) {
                         Image(systemName: "shippingbox.fill")
-                            .font(.title2)
+                            .font(.title3)
                             .foregroundStyle(.tint)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text("已自动部署至分类目录")
-                                    .font(.subheadline.bold())
+                                    .font(.caption.bold())
                                     .foregroundStyle(.primary)
 
                                 Text("已加入启动台与聚焦")
@@ -82,7 +82,7 @@ struct ResultBannerView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                    .padding(10)
+                    .padding(8)
                     .background(Color.accentColor.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
@@ -94,10 +94,10 @@ struct ResultBannerView: View {
                 // 产物文件列表
                 ForEach(outputs) { item in
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(item.fileName)
-                                    .font(.subheadline.bold())
+                                    .font(.caption.bold())
 
                                 Text(item.format.uppercased())
                                     .font(.system(size: 9, weight: .bold))
@@ -123,16 +123,16 @@ struct ResultBannerView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                    .padding(10)
+                    .padding(8)
                     .background(Color(NSColor.textBackgroundColor))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
-            .padding(14)
+            .padding(11)
             .background(Color.green.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color.green.opacity(0.25), lineWidth: 1)
             )
 

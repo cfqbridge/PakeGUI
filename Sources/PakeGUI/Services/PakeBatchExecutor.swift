@@ -7,15 +7,21 @@ public final class PakeBatchExecutor: ObservableObject {
     @Published public var tasks: [BatchTask] = []
     @Published public private(set) var isBatchRunning: Bool = false
     @Published public private(set) var currentRunningTaskId: UUID? = nil
+    @Published public private(set) var currentBuildStage: BuildStage = .preparing
+    @Published public private(set) var currentStageDetail: String = ""
     @Published public private(set) var batchLogs: [String] = []
 
     public var singleExecutor = PakeExecutor()
     private var isCancellationRequested = false
 
     public init() {
-        // 绑定单任务执行器的日志到批量日志
+        // 绑定单任务执行器的日志与构建阶段回调
         singleExecutor.onLogLine = { [weak self] line in
             self?.batchLogs.append(line)
+        }
+        singleExecutor.onStageChange = { [weak self] stage, detail in
+            self?.currentBuildStage = stage
+            self?.currentStageDetail = detail
         }
 
         // 初始化时若无任务，自动添加一个默认待配置任务
@@ -92,32 +98,9 @@ public final class PakeBatchExecutor: ObservableObject {
         isCancellationRequested = false
         currentRunningTaskId = id
         let taskTitle = tasks[index].displayTitle
-        let startTime = Date()
-
-        tasks[index].status = .running(startedAt: startTime)
         appendLog("\n[PakeGUI] 🚀 开始打包单项应用: \(taskTitle)")
 
-        let result = await singleExecutor.run(config: tasks[index].config)
-        let duration = Date().timeIntervalSince(startTime)
-
-        if let currentIndex = tasks.firstIndex(where: { $0.id == id }) {
-            switch result {
-            case .success(let outputs):
-                let post = await PakePostProcessor.process(
-                    config: tasks[currentIndex].config,
-                    outputs: outputs,
-                    log: { [weak self] line in self?.appendLog(line) }
-                )
-                tasks[currentIndex].installedAppPath = post.installedAppPath
-                tasks[currentIndex].zipArchivePath = post.zipArchivePath
-                tasks[currentIndex].status = .success(outputs: post.finalOutputs, duration: duration)
-                appendLog("[PakeGUI] ✔ 应用 [\(taskTitle)] 全部就绪！(耗时: \(String(format: "%.1f", duration))s)")
-            case .failure(let error):
-                let hint = (error as NSError).userInfo[NSLocalizedRecoverySuggestionErrorKey] as? String
-                tasks[currentIndex].status = .failure(message: error.localizedDescription, hint: hint)
-                appendLog("[PakeGUI] ✖ 应用 [\(taskTitle)] 打包失败: \(error.localizedDescription)")
-            }
-        }
+        await runAndFinalizeTask(id: id, taskTitle: taskTitle, logPrefix: "[PakeGUI]")
 
         currentRunningTaskId = nil
         isBatchRunning = false
@@ -136,12 +119,10 @@ public final class PakeBatchExecutor: ObservableObject {
         for i in 0..<tasks.count {
             if forceRebuildAll {
                 tasks[i].status = .queued
+            } else if case .success = tasks[i].status {
+                // 保留成功状态
             } else {
-                if case .success = tasks[i].status {
-                    // 保留成功状态
-                } else {
-                    tasks[i].status = .queued
-                }
+                tasks[i].status = .queued
             }
         }
 
@@ -158,33 +139,11 @@ public final class PakeBatchExecutor: ObservableObject {
             let taskId = tasks[i].id
             currentRunningTaskId = taskId
             let taskTitle = tasks[i].displayTitle
-            let taskStartTime = Date()
-            tasks[i].status = .running(startedAt: taskStartTime)
 
             appendLog("\n[PakeQueue] ----------------------------------------")
             appendLog("[PakeQueue] [\(i + 1)/\(tasks.count)] 正在处理任务: \(taskTitle)")
 
-            let result = await singleExecutor.run(config: tasks[i].config)
-            let duration = Date().timeIntervalSince(taskStartTime)
-
-            if let targetIdx = tasks.firstIndex(where: { $0.id == taskId }) {
-                switch result {
-                case .success(let outputs):
-                    let post = await PakePostProcessor.process(
-                        config: tasks[targetIdx].config,
-                        outputs: outputs,
-                        log: { [weak self] line in self?.appendLog(line) }
-                    )
-                    tasks[targetIdx].installedAppPath = post.installedAppPath
-                    tasks[targetIdx].zipArchivePath = post.zipArchivePath
-                    tasks[targetIdx].status = .success(outputs: post.finalOutputs, duration: duration)
-                    appendLog("[PakeQueue] ✔ 任务 [\(taskTitle)] 全部就绪 (耗时: \(String(format: "%.1f", duration))s)")
-                case .failure(let error):
-                    let hint = (error as NSError).userInfo[NSLocalizedRecoverySuggestionErrorKey] as? String
-                    tasks[targetIdx].status = .failure(message: error.localizedDescription, hint: hint)
-                    appendLog("[PakeQueue] ✖ 任务 [\(taskTitle)] 打包失败: \(error.localizedDescription)")
-                }
-            }
+            await runAndFinalizeTask(id: taskId, taskTitle: taskTitle, logPrefix: "[PakeQueue]")
         }
 
         currentRunningTaskId = nil
@@ -192,6 +151,43 @@ public final class PakeBatchExecutor: ObservableObject {
 
         appendLog("\n[PakeQueue] ========================================")
         appendLog("[PakeQueue] 🏁 任务处理完成！成功: \(completedSuccessCount) 个，失败: \(completedFailureCount) 个")
+    }
+
+    private func runAndFinalizeTask(id: UUID, taskTitle: String, logPrefix: String) async {
+        guard let startIndex = tasks.firstIndex(where: { $0.id == id }) else { return }
+        let startTime = Date()
+        let config = tasks[startIndex].config
+
+        currentBuildStage = .preparing
+        currentStageDetail = "正在检测工具链与生成参数..."
+        tasks[startIndex].status = .running(startedAt: startTime)
+
+        let result = await singleExecutor.run(config: config)
+        let duration = Date().timeIntervalSince(startTime)
+
+        guard let currentIndex = tasks.firstIndex(where: { $0.id == id }) else { return }
+        switch result {
+        case .success(let outputs):
+            if config.needsCustomDmg || config.autoInstall || config.generateZipArchive {
+                currentBuildStage = .postProcessing
+                currentStageDetail = config.needsCustomDmg ? "正在渲染定制 DMG 与执行部署..." : "正在执行部署与归档..."
+            }
+            let post = await PakePostProcessor.process(
+                config: tasks[currentIndex].config,
+                outputs: outputs,
+                log: { [weak self] line in self?.appendLog(line) }
+            )
+            tasks[currentIndex].installedAppPath = post.installedAppPath
+            tasks[currentIndex].zipArchivePath = post.zipArchivePath
+            currentBuildStage = .completed
+            currentStageDetail = "构建与部署全部完成"
+            tasks[currentIndex].status = .success(outputs: post.finalOutputs, duration: duration)
+            appendLog("\(logPrefix) ✔ 任务 [\(taskTitle)] 全部就绪 (耗时: \(String(format: "%.1f", duration))s)")
+        case .failure(let error):
+            let hint = (error as NSError).userInfo[NSLocalizedRecoverySuggestionErrorKey] as? String
+            tasks[currentIndex].status = .failure(message: error.localizedDescription, hint: hint)
+            appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 打包失败: \(error.localizedDescription)")
+        }
     }
 
     public func stopBatch() {

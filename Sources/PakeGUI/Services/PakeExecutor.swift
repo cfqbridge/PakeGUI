@@ -1,6 +1,22 @@
 import Foundation
 import Combine
 
+public enum BuildStage: Int, CaseIterable, Sendable, Equatable {
+    case preparing = 0
+    case compiling = 1
+    case postProcessing = 2
+    case completed = 3
+
+    public var title: String {
+        switch self {
+        case .preparing: return "环境校验"
+        case .compiling: return "Pake 编译"
+        case .postProcessing: return "封装部署"
+        case .completed: return "全部就绪"
+        }
+    }
+}
+
 @MainActor
 public final class PakeExecutor: ObservableObject {
     public enum BuildStatus: Equatable {
@@ -20,6 +36,9 @@ public final class PakeExecutor: ObservableObject {
 
     /// 外部日志监听器（可供批量打包任务收集特定任务的实时日志）
     public var onLogLine: ((String) -> Void)?
+
+    /// 构建阶段变化回调
+    public var onStageChange: ((BuildStage, String) -> Void)?
 
     private var activeProcess: Process?
     private var stdoutData = Data()
@@ -55,6 +74,7 @@ public final class PakeExecutor: ObservableObject {
         }
 
         self.startTime = Date()
+        onStageChange?(.preparing, "正在检测工具链与生成参数...")
 
         // 详细调试日志头
         if config.verboseDebug {
@@ -151,6 +171,7 @@ public final class PakeExecutor: ObservableObject {
                     let pid = process.processIdentifier
 
                     Task { @MainActor [weak self] in
+                        self?.onStageChange?(.compiling, "正在运行 Pake CLI 编译应用...")
                         if config.verboseDebug {
                             self?.log("[DEBUG] [进程启动成功] PID: \(pid)")
                         }
@@ -210,12 +231,27 @@ public final class PakeExecutor: ObservableObject {
             stderrResidual = ""
             for line in lines where !line.isEmpty {
                 log(line)
+                updateStageHintIfRelevant(from: line)
             }
         } else {
             stderrResidual = lines.last ?? ""
             for line in lines.dropLast() where !line.isEmpty {
                 log(line)
+                updateStageHintIfRelevant(from: line)
             }
+        }
+    }
+
+    private func updateStageHintIfRelevant(from line: String) {
+        let lower = line.lowercased()
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 120 else { return }
+        if lower.contains("bundling") || lower.contains("package") || lower.contains("dmg") {
+            onStageChange?(.compiling, "正在打包应用产物...")
+        } else if lower.contains("compiling") || lower.contains("building") {
+            onStageChange?(.compiling, "正在编译 Rust / Tauri 组件...")
+        } else if lower.contains("downloading") || lower.contains("fetching") {
+            onStageChange?(.compiling, "正在拉取图标或构建依赖...")
         }
     }
 

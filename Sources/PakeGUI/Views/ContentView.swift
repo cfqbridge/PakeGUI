@@ -165,15 +165,15 @@ struct ContentView: View {
 
             Divider()
 
-            // 任务滚动列表
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(vm.batchExecutor.tasks) { task in
-                        taskSidebarRow(task)
-                    }
+            // 任务原生侧边栏列表
+            List(selection: $vm.selectedTaskId) {
+                ForEach(vm.batchExecutor.tasks) { task in
+                    taskSidebarRow(task)
+                        .tag(task.id)
                 }
-                .padding(8)
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
 
             Divider()
 
@@ -209,44 +209,46 @@ struct ContentView: View {
 
     @ViewBuilder
     private func taskSidebarRow(_ task: BatchTask) -> some View {
-        let isSelected = vm.selectedTaskId == task.id
         let isRunningCurrent = vm.batchExecutor.currentRunningTaskId == task.id
 
-        Button {
-            vm.selectedTaskId = task.id
-        } label: {
-            HStack(spacing: 10) {
-                taskStatusIcon(task.status, isRunning: isRunningCurrent)
-                    .frame(width: 14)
+        HStack(spacing: 10) {
+            TaskAppIconView(
+                iconPath: task.config.iconPath,
+                title: task.displayTitle,
+                size: 28
+            )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(task.displayTitle)
-                            .font(.subheadline.bold())
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(task.config.targetFormat.rawValue.uppercased())
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(isSelected ? Color.white.opacity(0.2) : Color.secondary.opacity(0.15))
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
-                            .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                    }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(task.displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
 
+                    Spacer()
+
+                    Text(task.config.targetFormat.rawValue.uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.16))
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 5) {
                     Text(task.displaySubtitle)
                         .font(.caption2)
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
+
+                    Spacer()
+
+                    taskStatusIcon(task.status, isRunning: isRunningCurrent)
+                        .frame(width: 14)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(isSelected ? Color.accentColor : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 3)
         .contextMenu {
             Button("单独打包此应用") {
                 Task {
@@ -393,23 +395,30 @@ struct ContentView: View {
 
             Divider()
 
+            // 构建流水线阶段进度条（执行中实时展示当前所处步骤）
+            if isCurrentRunning {
+                BuildPipelineStepperView(
+                    currentStage: vm.batchExecutor.currentBuildStage,
+                    stageDetail: vm.batchExecutor.currentStageDetail,
+                    needsPostProcessing: task.config.needsCustomDmg || task.config.autoInstall || task.config.generateZipArchive
+                )
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+
+                Divider()
+            }
+
             // 构建结果横幅（成功或失败时在任意标签页均立即可见）
-            if case .success = task.status {
+            if task.status.isTerminal {
                 ResultBannerView(task: task) {
                     withAnimation {
                         vm.isLogExpanded = true
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
-            } else if case .failure = task.status {
-                ResultBannerView(task: task) {
-                    withAnimation {
-                        vm.isLogExpanded = true
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .padding(.vertical, 10)
+
+                Divider()
             }
 
             // 标签页主体（原生 macOS Grouped Form）
@@ -483,51 +492,66 @@ struct ContentView: View {
 
             Section("窗口与外观") {
                 LabeledContent("默认窗口尺寸") {
-                    HStack(spacing: 12) {
-                        HStack(spacing: 5) {
-                            Text("宽")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("", value: $vm.batchExecutor.tasks[index].config.width, format: .number.grouping(.never), prompt: Text("1200"))
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 72)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            HStack(spacing: 5) {
+                                Text("宽")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("", value: $vm.batchExecutor.tasks[index].config.width, format: .number.grouping(.never), prompt: Text("1200"))
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 72)
+                            }
+
+                            HStack(spacing: 5) {
+                                Text("高")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                TextField("", value: $vm.batchExecutor.tasks[index].config.height, format: .number.grouping(.never), prompt: Text("780"))
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 72)
+                                Text("px")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
                         }
 
-                        HStack(spacing: 5) {
-                            Text("高")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("", value: $vm.batchExecutor.tasks[index].config.height, format: .number.grouping(.never), prompt: Text("780"))
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 72)
-                            Text("px")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            windowSizePresetButton(index: index, label: "标准桌面 1200×780", width: 1200, height: 780)
+                            windowSizePresetButton(index: index, label: "紧凑工具 960×680", width: 960, height: 680)
+                            windowSizePresetButton(index: index, label: "窄边栏 460×820", width: 460, height: 820)
                         }
-
-                        Button("恢复默认 (1200×780)") {
-                            vm.batchExecutor.tasks[index].config.width = 1200
-                            vm.batchExecutor.tasks[index].config.height = 780
-                        }
-                        .font(.caption)
-                        .buttonStyle(.link)
-
-                        Spacer()
                     }
                 }
 
-                LabeledContent {
-                    InfoPopoverButton(
-                        title: "隐藏标题栏兼容性提示",
-                        message: "部分网站顶部导航栏在隐藏原生标题栏后可能与红黄绿窗口按钮重叠或出现拖拽兼容问题，因此默认关闭，建议确认站点适配后再按需开启。"
+                HStack(alignment: .center, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Toggle("隐藏标题栏（沉浸式外观）", isOn: $vm.batchExecutor.tasks[index].config.hideTitleBar)
+                            InfoPopoverButton(
+                                title: "隐藏标题栏兼容性提示",
+                                message: "部分网站顶部导航栏在隐藏原生标题栏后可能与红黄绿窗口按钮重叠或出现拖拽兼容问题，因此默认关闭，建议确认站点适配后再按需开启。"
+                            )
+                        }
+
+                        Toggle("深色模式", isOn: $vm.batchExecutor.tasks[index].config.darkMode)
+                        Toggle("详细调试日志 (Verbose 输出)", isOn: $vm.batchExecutor.tasks[index].config.verboseDebug)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    WindowPreviewCard(
+                        title: vm.batchExecutor.tasks[index].displayTitle,
+                        width: vm.batchExecutor.tasks[index].config.width ?? 1200,
+                        height: vm.batchExecutor.tasks[index].config.height ?? 780,
+                        hideTitleBar: vm.batchExecutor.tasks[index].config.hideTitleBar,
+                        darkMode: vm.batchExecutor.tasks[index].config.darkMode
                     )
-                } label: {
-                    Toggle("隐藏标题栏（沉浸式外观）", isOn: $vm.batchExecutor.tasks[index].config.hideTitleBar)
                 }
-                Toggle("深色模式", isOn: $vm.batchExecutor.tasks[index].config.darkMode)
-                Toggle("详细调试日志 (Verbose 输出)", isOn: $vm.batchExecutor.tasks[index].config.verboseDebug)
+                .padding(.vertical, 4)
             }
         }
         .formStyle(.grouped)
@@ -654,6 +678,28 @@ struct ContentView: View {
         case .success: return .green
         case .failure: return .red
         }
+    }
+
+    private func windowSizePresetButton(index: Int, label: String, width: Int, height: Int) -> some View {
+        let isSelected = vm.batchExecutor.tasks[index].config.width == width
+            && vm.batchExecutor.tasks[index].config.height == height
+        return Button {
+            vm.batchExecutor.tasks[index].config.width = width
+            vm.batchExecutor.tasks[index].config.height = height
+        } label: {
+            Text(label)
+                .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isSelected ? Color.accentColor.opacity(0.16) : Color(NSColor.controlBackgroundColor))
+                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(isSelected ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.2), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     private func presetDirButton(index: Int, label: String, path: String) -> some View {
