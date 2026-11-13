@@ -1,0 +1,29 @@
+# 项目内部日志、开发规范与参考资料（不对外暴露）
+events.jsonl
+agents.md
+AGENTS.md
+ref/
+
+# Swift Package Manager & Xcode 构建产物
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+
+# 应用打包与测试产物
+dist/
+test_output/
+*.app/
+*.dmg
+*.zip
+
+# macOS 与编辑器临时文件
+.DS_Store
+**/.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*~
+.vscode/
+.idea/

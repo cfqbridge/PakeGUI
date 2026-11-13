@@ -1,0 +1,305 @@
+import Foundation
+import Combine
+
+@MainActor
+public final class PakeExecutor: ObservableObject {
+    public enum BuildStatus: Equatable {
+        case idle
+        case running
+        case success(outputs: [PakeOutputItem])
+        case failure(message: String, hint: String?)
+    }
+
+    @Published public private(set) var status: BuildStatus = .idle
+    @Published public private(set) var logs: [String] = []
+
+    public var isRunning: Bool {
+        if case .running = status { return true }
+        return false
+    }
+
+    /// 外部日志监听器（可供批量打包任务收集特定任务的实时日志）
+    public var onLogLine: ((String) -> Void)?
+
+    private var activeProcess: Process?
+    private var stdoutData = Data()
+    private var stderrResidual = ""
+    private var startTime: Date?
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+
+    public init() {}
+
+    /// 清空日志
+    public func clearLogs() {
+        logs.removeAll()
+    }
+
+    /// 终止当前运行中的打包进程
+    public func terminate() {
+        guard let process = activeProcess, process.isRunning else { return }
+        log("[PakeGUI] ⚠️ 收到用户中止指令，正在强制终止打包进程 (PID: \(process.processIdentifier))...")
+        process.terminate()
+    }
+
+    /// 触发 Pake 构建任务
+    public func run(config: PakeConfig) async -> Result<[PakeOutputItem], Error> {
+        // 防并发检查
+        guard !isRunning else {
+            let error = NSError(domain: "PakeExecutor", code: -1, userInfo: [NSLocalizedDescriptionKey: "已有打包任务正在运行中，请勿重复提交"])
+            return .failure(error)
+        }
+
+        self.startTime = Date()
+
+        // 详细调试日志头
+        if config.verboseDebug {
+            log("[DEBUG] ========== PakeGUI 任务调试开始 ==========")
+            log("[DEBUG] 时间戳: \(Self.timeFormatter.string(from: Date()))")
+        }
+
+        // 环境检测
+        let envStatus = await PakeEnvironment.detect()
+        if config.verboseDebug {
+            log("[DEBUG] [环境检查] Pake路径: \(envStatus.pakePath ?? "未找到") | 版本: \(envStatus.pakeVersion ?? "未知")")
+            log("[DEBUG] [环境检查] Node就绪: \(envStatus.isNodeAvailable) | Rust/Cargo就绪: \(envStatus.isRustAvailable)")
+        }
+
+        guard let pakeExecutable = envStatus.pakePath else {
+            let msg = "未在系统中检测到 Pake CLI。请先通过终端执行 `npm install -g pake-cli` 或通过 Homebrew 安装。"
+            let hint = "可通过终端执行：/opt/homebrew/bin/npm install -g pake-cli"
+            self.status = .failure(message: msg, hint: hint)
+            log("[错误] \(msg)")
+            return .failure(NSError(domain: "PakeExecutor", code: 4, userInfo: [NSLocalizedDescriptionKey: msg]))
+        }
+
+        // 校验输入
+        let trimmedUrl = config.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedUrl.isEmpty {
+            let msg = "目标 URL 不能为空"
+            self.status = .failure(message: msg, hint: "请输入合法的网页 URL，例如 https://github.com")
+            return .failure(NSError(domain: "PakeExecutor", code: 2, userInfo: [NSLocalizedDescriptionKey: msg]))
+        }
+
+        self.status = .running
+        self.clearLogs()
+        self.stdoutData.removeAll()
+        self.stderrResidual = ""
+
+        let effectiveVersion = config.effectiveAppVersion(fallback: envStatus.pakeVersion)
+        let args = config.buildArguments(defaultVersion: envStatus.pakeVersion)
+        log("[PakeGUI] 启动打包任务: \(pakeExecutable) " + args.joined(separator: " "))
+        log("[PakeGUI] 目标应用版本: v\(effectiveVersion) (Pake引擎: \(envStatus.pakeVersion ?? "未知"))")
+        log("[PakeGUI] 目标产物目录: \(config.outputDir.path)")
+
+        if let icon = config.iconPath?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty {
+            if !FileManager.default.fileExists(atPath: icon) {
+                log("[警告] ⚠️ 检测到指定的图标文件不存在: \(icon)")
+                log("[提示] 💡 PakeGUI 已自动过滤无效 --icon 参数，由 Pake 自动抓取网站 Favicon，避免退化为内置默认图标。")
+            }
+        }
+
+        if config.verboseDebug {
+            log("[DEBUG] [参数列表] count=\(args.count): \(args)")
+            log("[DEBUG] [目标工作目录] \(config.outputDir.path)")
+            let pathEnv = PakeEnvironment.fullPathEnvironment["PATH"] ?? ""
+            log("[DEBUG] [进程PATH环境变量] \(pathEnv)")
+        }
+
+        // 确保目标目录存在
+        try? FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: pakeExecutable)
+        process.arguments = args
+        process.environment = PakeEnvironment.fullPathEnvironment
+        process.currentDirectoryURL = config.outputDir
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        self.activeProcess = process
+
+        // 异步流式监听 stderr
+        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            Task { @MainActor [weak self] in
+                self?.handleStderrChunk(text)
+            }
+        }
+
+        // 异步监听 stdout
+        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.stdoutData.append(data)
+            }
+        }
+
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                do {
+                    try process.run()
+                    let pid = process.processIdentifier
+
+                    Task { @MainActor [weak self] in
+                        if config.verboseDebug {
+                            self?.log("[DEBUG] [进程启动成功] PID: \(pid)")
+                        }
+                    }
+
+                    process.waitUntilExit()
+
+                    // 清除 handle 避免泄漏
+                    stderrPipe.fileHandleForReading.readabilityHandler = nil
+                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
+
+                    // 读取剩余数据
+                    let remainingStdout = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    let remainingStderr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+
+                    Task { @MainActor [weak self] in
+                        guard let self = self else { return }
+                        if !remainingStderr.isEmpty, let text = String(data: remainingStderr, encoding: .utf8) {
+                            self.handleStderrChunk(text)
+                        }
+                        if !self.stderrResidual.isEmpty {
+                            self.log(self.stderrResidual)
+                            self.stderrResidual = ""
+                        }
+                        if !remainingStdout.isEmpty {
+                            self.stdoutData.append(remainingStdout)
+                        }
+
+                        let result = self.finalizeProcessExecution(config: config, exitCode: process.terminationStatus)
+                        self.activeProcess = nil
+                        continuation.resume(returning: result)
+                    }
+                } catch {
+                    stderrPipe.fileHandleForReading.readabilityHandler = nil
+                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
+
+                    Task { @MainActor [weak self] in
+                        guard let self = self else { return }
+                        self.activeProcess = nil
+                        let msg = "启动 Pake 进程失败: \(error.localizedDescription)"
+                        self.status = .failure(message: msg, hint: "请检查系统权限或 Pake 路径")
+                        self.log("[错误] \(msg)")
+                        if config.verboseDebug {
+                            self.log("[DEBUG] [异常堆栈] \(error)")
+                        }
+                        continuation.resume(returning: .failure(error))
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleStderrChunk(_ text: String) {
+        let combined = stderrResidual + text
+        let lines = combined.components(separatedBy: "\n")
+        if combined.hasSuffix("\n") {
+            stderrResidual = ""
+            for line in lines where !line.isEmpty {
+                log(line)
+            }
+        } else {
+            stderrResidual = lines.last ?? ""
+            for line in lines.dropLast() where !line.isEmpty {
+                log(line)
+            }
+        }
+    }
+
+    private func log(_ text: String) {
+        let timestamp = Self.timeFormatter.string(from: Date())
+        let formattedLine = "[\(timestamp)] \(text)"
+        logs.append(formattedLine)
+        onLogLine?(formattedLine)
+    }
+
+    private func finalizeProcessExecution(config: PakeConfig, exitCode: Int32) -> Result<[PakeOutputItem], Error> {
+        let duration = startTime.map { Date().timeIntervalSince($0) } ?? 0
+        let formattedDuration = String(format: "%.2f", duration)
+
+        let stdoutString = String(data: stdoutData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if config.verboseDebug {
+            log("[DEBUG] [进程已退出] ExitCode: \(exitCode), 耗时: \(formattedDuration)s")
+            log("[DEBUG] [stdout 数据字节数] \(stdoutData.count) bytes")
+            if !stdoutString.isEmpty {
+                log("[DEBUG] [stdout 原始内容] \(stdoutString)")
+            } else {
+                log("[DEBUG] [stdout 原始内容为空]")
+            }
+        }
+
+        // 尝试解析 JSON 输出
+        if let data = stdoutString.data(using: .utf8),
+           let jsonResult = try? JSONDecoder().decode(PakeJsonResult.self, from: data) {
+
+            if jsonResult.ok {
+                self.status = .success(outputs: jsonResult.outputs)
+                log("[PakeGUI] ✔ 打包成功！总耗时: \(formattedDuration) 秒，产物数量: \(jsonResult.outputs.count)")
+                for output in jsonResult.outputs {
+                    log("  - [\(output.format)] \(output.fileName) (\(output.formattedSize))")
+                    if config.verboseDebug {
+                        log("[DEBUG]   产物绝对路径: \(output.path)")
+                    }
+                }
+                return .success(jsonResult.outputs)
+            } else {
+                let errMessage = jsonResult.error?.message ?? "构建未成功返回"
+                let hint = jsonResult.error?.hint
+                self.status = .failure(message: errMessage, hint: hint)
+                log("[PakeGUI] ✖ 打包失败: \(errMessage)")
+                if let hint = hint {
+                    log("  提示: \(hint)")
+                }
+                if config.verboseDebug {
+                    log("[DEBUG] [错误详情代码] \(jsonResult.error?.code ?? "未知")")
+                }
+                return .failure(NSError(domain: "PakeExecutor", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: errMessage]))
+            }
+        }
+
+        // 若 stdout 未输出标准 JSON，通过退出码判断
+        if exitCode == 0 {
+            self.status = .success(outputs: [])
+            log("[PakeGUI] ✔ 打包已结束 (进程退出码: 0, 耗时: \(formattedDuration)s)")
+            return .success([])
+        } else {
+            let errorDesc: String
+            var hint: String? = nil
+
+            switch exitCode {
+            case 2:
+                errorDesc = "参数错误 (INVALID_INPUT)"
+                hint = "请检查填写的网址、名称或尺寸是否正确"
+            case 3:
+                errorDesc = "构建失败 (BUILD_FAILED)"
+                hint = "网络超时或编译出错，请查看日志详情"
+            case 4:
+                errorDesc = "环境依赖缺失 (ENV_MISSING)"
+                hint = "请确保已安装 Node 与 Rust 环境"
+            default:
+                errorDesc = "进程异常退出 (退出码: \(exitCode))"
+            }
+
+            self.status = .failure(message: errorDesc, hint: hint)
+            log("[PakeGUI] ✖ \(errorDesc) (耗时: \(formattedDuration)s)")
+            if let hint = hint {
+                log("  提示: \(hint)")
+            }
+            return .failure(NSError(domain: "PakeExecutor", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: errorDesc]))
+        }
+    }
+}

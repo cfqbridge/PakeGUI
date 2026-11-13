@@ -1,0 +1,90 @@
+# PakeGUI
+
+基于 [tw93/Pake](https://github.com/tw93/Pake) CLI 的原生 macOS 图形化打包工作台，使用 SwiftUI 与 Swift Package Manager (SPM) 构建，轻量、开箱即用。
+
+---
+
+## 核心特性
+
+### 1. 统一应用工作台（Master-Detail 分栏架构）
+- **任务队列模型**：以任务队列统一管理单个应用与批量应用构建任务。
+- **左侧任务清单**：展示应用名称、目标 URL、输出格式徽章及实时状态（就绪 / 排队 / 编译中 / 成功 / 失败），支持右键快速打包、复制配置、删除与访达定位。
+- **右侧精细配置面板**：
+  - **应用核心信息**：输入 URL 自动推导应用名称；支持自定义应用版本号（默认自动对齐当前环境 Pake CLI 版本，支持一键重置）；支持本地图标选择与预览（路径失效时自动校验提示并回退至网站 Favicon 自动抓取）。
+  - **窗口与外观参数**：自定义窗口宽高（默认 `1200×780`）、隐藏标题栏沉浸模式、暗黑模式开关、详细调试日志开关。
+  - **高级特性与网页注入**：
+    - **第三方登录弹窗支持**（`--new-window`）：适配 Google / GitHub SSO 等新窗口授权场景。
+    - **系统托盘常驻**（`--show-system-tray`）：开启菜单栏图标，关闭主窗口后保持后台运行。
+    - **User-Agent 预设与风控提示**：内置系统原生、Chrome 桌面版、Safari 桌面版预设及自定义输入，附带人机验证风险提示。
+    - **CSS / JS 样式与脚本注入**（`--inject`）：支持选取本地 `.css` / `.js` 文件或直接编写内联 CSS（提供常用排版/暗黑滤镜模板）。
+  - **输出格式与目录**：支持 `.dmg` 安装包与独立 `.app` 格式切换，支持自定义输出目录。
+
+### 2. 套件备份导出与一键重构
+- **JSON 配置备份**：支持将队列中全部应用配置导出为 `pake-apps-suite.json`。
+- **多方式导入**：支持导入 `.json` 备份文件，或直接粘贴多行 URL 文本批量生成打包任务。
+- **一键重构全部应用**：Pake CLI 或本地环境升级后，可一键串行排队重建所有已配置应用，避免并发争抢 Cargo 锁与系统资源。
+
+### 3. Pake CLI 环境维护与升级中心
+- **工具链健康检测**：自动检测本地 `pake`、Node.js、Rust / Cargo 与 Homebrew 的安装状态、版本号及可执行路径。
+- **双源版本比对**：通过 npmmirror 与 npm 官方源异步检查最新 Pake CLI 发行版，顶部导航状态徽章支持可升级提醒。
+- **应用内流式升级**：支持通过 `brew` / `npm` / `pnpm` 一键升级或重装 Pake CLI，并在内置控制台实时输出安装日志。
+
+### 4. 自动归类部署与绿色归档
+- **自动部署至分类目录**：构建完成后可自动将 `.app` 部署至 `/Applications/Pake`、`~/Applications/Pake` 或自定义目录，平滑覆盖旧版本并刷新 LaunchServices 索引（即刻出现在启动台与 Spotlight 中），产物卡片支持「立即启动」与「打开安装目录」。
+- **生成发布用 `.zip` 归档**：支持调用系统原生 `ditto` 生成保留完整代码签名的 `.zip` 压缩包，便于分发。
+
+### 5. DMG 视觉与背景个性化定制
+- **四种风格预设**：支持 Pake 原生默认、现代浅色极简（Modern Light）、极客深色沉浸（Dark Minimal）与自定义背景图片。
+- **实时迷你预览**：在配置界面中实时预览 DMG 窗口布局、背景样式与图标拖拽指引效果。
+- **Retina 原生封装引擎**：使用 `CoreGraphics` 渲染 1360×840 Retina 背景图，结合 `hdiutil` 与 Finder AppleScript（128px 图标排版）生成压缩 `UDZO` 镜像，并支持自定义挂载卷标名称。
+
+### 6. 实时终端控制台
+- 可折叠控制台实时捕获 Pake CLI（`--json`）的 `stderr` 编译输出与 `stdout` 结构化 JSON 结果，提供毫秒级时间戳、进程 PID 追踪与环境诊断信息。
+
+---
+
+## 环境要求
+
+- **操作系统**：macOS 14.0 (Sonoma) 及以上，Apple Silicon (`arm64`)
+- **构建工具**：Swift 6.0+ / Xcode Command Line Tools
+- **运行时依赖**（供 PakeGUI 调用以打包目标网页应用）：
+  - [Pake CLI](https://github.com/tw93/Pake)（`pake`）
+  - Node.js
+  - Rust & Cargo
+
+---
+
+## 构建与运行
+
+在项目根目录执行构建脚本生成独立 `.app` 应用包：
+
+```bash
+./scripts/build-app.sh release
+```
+
+构建产物输出至 `dist/PakeGUI.app`（包含 Ad-Hoc 自签名与图标资源），直接运行：
+
+```bash
+open dist/PakeGUI.app
+```
+
+> **提示**：若启用 DMG 视觉背景定制功能，首次封装 DMG 时系统会请求授予 Finder 自动化权限（`NSAppleEventsUsageDescription`），允许后即可正常完成窗口图标排版。
+
+---
+
+## 项目结构
+
+```text
+.
+├── Package.swift                  # Swift Package Manager 工程配置
+├── Resources/
+│   └── AppIcon.icns               # 应用图标资源
+├── Sources/PakeGUI/
+│   ├── PakeGUIApp.swift           # 应用入口与生命周期管理
+│   ├── Models/                    # 配置模型、任务模型与 JSON 结果解析
+│   ├── Services/                  # CLI 执行器、环境检测、升级管理、DMG 定制与后处理
+│   ├── ViewModels/                # 主界面状态管理
+│   └── Views/                     # SwiftUI Master-Detail 界面与各功能组件
+└── scripts/
+    └── build-app.sh               # Release 编译、Bundle 组装与签名脚本
+```

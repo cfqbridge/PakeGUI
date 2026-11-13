@@ -1,0 +1,84 @@
+import Foundation
+
+public enum BatchTaskStatus: Equatable, Sendable, Codable {
+    case idle
+    case queued
+    case running(startedAt: Date)
+    case success(outputs: [PakeOutputItem], duration: TimeInterval)
+    case failure(message: String, hint: String?)
+
+    public var isTerminal: Bool {
+        switch self {
+        case .success, .failure: return true
+        default: return false
+        }
+    }
+
+    public var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
+
+    public var statusBadgeText: String {
+        switch self {
+        case .idle: return "就绪"
+        case .queued: return "等待中"
+        case .running: return "打包中"
+        case .success: return "已完成"
+        case .failure: return "失败"
+        }
+    }
+}
+
+public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
+    public var id: UUID
+    public var config: PakeConfig
+    public var status: BatchTaskStatus
+    public var createdAt: Date
+    public var installedAppPath: String?
+    public var zipArchivePath: String?
+
+    public init(
+        id: UUID = UUID(),
+        config: PakeConfig = PakeConfig(),
+        status: BatchTaskStatus = .idle,
+        createdAt: Date = Date(),
+        installedAppPath: String? = nil,
+        zipArchivePath: String? = nil
+    ) {
+        self.id = id
+        self.config = config
+        self.status = status
+        self.createdAt = createdAt
+        self.installedAppPath = installedAppPath
+        self.zipArchivePath = zipArchivePath
+    }
+
+    public var displayTitle: String {
+        let trimmedName = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { return trimmedName }
+        let trimmedUrl = config.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedUrl.isEmpty { return trimmedUrl }
+        return "新应用任务"
+    }
+
+    public var displaySubtitle: String {
+        let trimmedUrl = config.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedUrl.isEmpty ? "点击配置网址" : trimmedUrl
+    }
+}
+
+/// 导出任务备份套件数据契约
+public struct PakeTaskSuite: Codable {
+    public let suiteName: String
+    public let appVersion: String
+    public let exportedAt: Date
+    public let apps: [PakeConfig]
+
+    public init(apps: [PakeConfig], suiteName: String = "PakeGUI Apps Suite", appVersion: String = "1.0.0") {
+        self.suiteName = suiteName
+        self.appVersion = appVersion
+        self.exportedAt = Date()
+        self.apps = apps
+    }
+}
