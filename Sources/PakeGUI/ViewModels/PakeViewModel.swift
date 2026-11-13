@@ -2,11 +2,20 @@ import SwiftUI
 import AppKit
 import Combine
 
+public enum DetailTab: String, CaseIterable, Identifiable, Sendable {
+    case general = "通用与外观"
+    case output = "输出与部署"
+    case advanced = "高级与注入"
+
+    public var id: String { rawValue }
+}
+
 @MainActor
 public final class PakeViewModel: ObservableObject {
     @Published public var envStatus: EnvironmentStatus?
     @Published public var isLogExpanded = false
     @Published public var selectedTaskId: UUID? = nil
+    @Published public var selectedDetailTab: DetailTab = .general
     @Published public var isShowingImportSheet: Bool = false
     @Published public var importSheetInput: String = ""
     @Published public var isShowingMaintenanceSheet: Bool = false

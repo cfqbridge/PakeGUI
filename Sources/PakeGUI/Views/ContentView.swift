@@ -6,7 +6,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶部导航与快捷操作栏
+            // 顶部精简导航与核心操作栏
             topToolbar
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -14,26 +14,23 @@ struct ContentView: View {
 
             Divider()
 
-            // 核心主区：左侧任务列表 + 右侧完整配置面板
+            // 核心主区：左侧任务列表 + 右侧分标签页配置面板
             HSplitView {
                 // 左侧任务侧边栏
                 taskSidebar
                     .frame(minWidth: 210, idealWidth: 230, maxWidth: 280)
                     .background(Color(NSColor.controlBackgroundColor).opacity(0.4))
 
-                // 右侧完整配置面板
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if let selectedId = vm.selectedTaskId,
-                           let index = vm.batchExecutor.tasks.firstIndex(where: { $0.id == selectedId }) {
-                            taskDetailView(index: index)
-                        } else {
-                            emptySelectionView
-                        }
+                // 右侧详情面板
+                Group {
+                    if let selectedId = vm.selectedTaskId,
+                       let index = vm.batchExecutor.tasks.firstIndex(where: { $0.id == selectedId }) {
+                        taskDetailView(index: index)
+                    } else {
+                        emptySelectionView
                     }
-                    .padding(20)
                 }
-                .frame(minWidth: 480, maxWidth: .infinity)
+                .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(NSColor.windowBackgroundColor))
             }
 
@@ -49,7 +46,7 @@ struct ContentView: View {
             .padding(.vertical, 8)
             .background(Color(NSColor.windowBackgroundColor))
         }
-        .frame(minWidth: 800, minHeight: 640)
+        .frame(minWidth: 820, minHeight: 640)
         .task {
             await vm.refreshEnvironment()
         }
@@ -69,7 +66,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 顶部工具栏
+    // MARK: - 顶部工具栏（精简去重）
     private var topToolbar: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
@@ -87,14 +84,8 @@ struct ContentView: View {
 
             Spacer()
 
-            // 操作组
-            HStack(spacing: 8) {
-                Button {
-                    vm.addNewTask()
-                } label: {
-                    Label("新建应用", systemImage: "plus")
-                }
-
+            HStack(spacing: 10) {
+                // 套件导入/导出收归统一菜单
                 Menu {
                     Button("从备份文件导入 (.json)...") {
                         vm.importFromFile()
@@ -103,20 +94,15 @@ struct ContentView: View {
                         vm.importSheetInput = ""
                         vm.isShowingImportSheet = true
                     }
+                    Divider()
+                    Button("导出套件备份 (.json)...") {
+                        vm.exportSuite()
+                    }
                 } label: {
-                    Label("导入", systemImage: "square.and.arrow.down")
+                    Label("套件备份", systemImage: "square.stack.3d.up")
                 }
                 .menuStyle(.borderedButton)
-
-                Button {
-                    vm.exportSuite()
-                } label: {
-                    Label("导出备份...", systemImage: "square.and.arrow.up")
-                }
-                .help("导出当前所有应用配置为 JSON 备份清单")
-
-                Divider()
-                    .frame(height: 18)
+                .help("导入或导出任务队列配置备份")
 
                 if vm.batchExecutor.isBatchRunning {
                     Button(role: .destructive) {
@@ -143,12 +129,13 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(vm.batchExecutor.tasks.isEmpty)
                 }
-            }
 
-            Spacer()
+                Divider()
+                    .frame(height: 18)
 
-            EnvironmentBadgeView(status: vm.envStatus) {
-                vm.isShowingMaintenanceSheet = true
+                EnvironmentBadgeView(status: vm.envStatus) {
+                    vm.isShowingMaintenanceSheet = true
+                }
             }
         }
     }
@@ -156,17 +143,22 @@ struct ContentView: View {
     // MARK: - 左侧任务侧边栏
     private var taskSidebar: some View {
         VStack(spacing: 0) {
-            // 列表头部统计
+            // 列表头部：统计 + 新建按钮
             HStack {
                 Text("应用清单 (\(vm.batchExecutor.tasks.count))")
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
+
                 Spacer()
-                if vm.batchExecutor.completedSuccessCount > 0 {
-                    Text("已完成: \(vm.batchExecutor.completedSuccessCount)")
-                        .font(.caption2)
-                        .foregroundStyle(.green)
+
+                Button {
+                    vm.addNewTask()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
                 }
+                .buttonStyle(.borderless)
+                .help("新建应用")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -185,15 +177,17 @@ struct ContentView: View {
 
             Divider()
 
-            // 列表底栏
+            // 列表底栏：完成进度 + 清空
             HStack {
-                Button {
-                    vm.addNewTask()
-                } label: {
-                    Image(systemName: "plus")
+                if vm.batchExecutor.completedSuccessCount > 0 {
+                    Text("已完成 \(vm.batchExecutor.completedSuccessCount)/\(vm.batchExecutor.tasks.count)")
+                        .font(.caption2)
+                        .foregroundStyle(.green)
+                } else {
+                    Text("共 \(vm.batchExecutor.tasks.count) 项")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.borderless)
-                .help("添加新应用")
 
                 Spacer()
 
@@ -222,7 +216,6 @@ struct ContentView: View {
             vm.selectedTaskId = task.id
         } label: {
             HStack(spacing: 10) {
-                // 状态图标
                 taskStatusIcon(task.status, isRunning: isRunningCurrent)
                     .frame(width: 14)
 
@@ -308,334 +301,334 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 右侧详情配置面板
+    // MARK: - 右侧详情配置面板（固定头部 + Segmented Tabs + 原生 Grouped Form）
     @ViewBuilder
     private func taskDetailView(index: Int) -> some View {
         let task = vm.batchExecutor.tasks[index]
         let isCurrentRunning = vm.batchExecutor.currentRunningTaskId == task.id
 
-        VStack(alignment: .leading, spacing: 18) {
-            // 任务顶部状态与操作条
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(task.displayTitle)
-                            .font(.title2.bold())
-                        Text("v\(task.config.effectiveAppVersion(fallback: vm.envStatus?.pakeVersion))")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .foregroundStyle(.secondary)
-                        Text(task.status.statusBadgeText)
-                            .font(.caption.bold())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(statusBadgeColor(task.status).opacity(0.15))
-                            .foregroundStyle(statusBadgeColor(task.status))
-                            .clipShape(Capsule())
-                    }
-                    Text(task.config.url.isEmpty ? "请配置目标网页 URL 以开始打包" : task.config.url)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                if isCurrentRunning {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在编译...")
+        VStack(spacing: 0) {
+            // 固定头部：应用标题 + 状态 + 操作按钮 + 标签页切换器
+            VStack(spacing: 12) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(task.displayTitle)
+                                .font(.title2.bold())
+                            Text("v\(task.config.effectiveAppVersion(fallback: vm.envStatus?.pakeVersion))")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.12))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(.secondary)
+                            Text(task.status.statusBadgeText)
+                                .font(.caption.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(statusBadgeColor(task.status).opacity(0.15))
+                                .foregroundStyle(statusBadgeColor(task.status))
+                                .clipShape(Capsule())
+                        }
+                        Text(task.config.url.isEmpty ? "请配置目标网页 URL 以开始打包" : task.config.url)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button(role: .destructive) {
-                            vm.stopBuild()
-                        } label: {
-                            Text("中止")
-                        }
+                            .lineLimit(1)
                     }
-                } else {
-                    HStack(spacing: 10) {
-                        if case .success(let outputs, _) = task.status, let first = outputs.first {
-                            Button {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first.path)])
+
+                    Spacer()
+
+                    if isCurrentRunning {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在编译...")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button(role: .destructive) {
+                                vm.stopBuild()
                             } label: {
-                                Label("在访达中显示", systemImage: "folder")
+                                Text("中止")
                             }
                         }
-
-                        Button {
-                            Task {
-                                await vm.batchExecutor.buildSingleTask(id: task.id)
-                            }
-                        } label: {
-                            Label(task.status == .idle ? "立即打包此应用" : "重新打包此应用", systemImage: "hammer.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(task.config.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.batchExecutor.isBatchRunning)
-                    }
-                }
-            }
-            .padding(.bottom, 4)
-
-            // 卡片 1：核心目标配置
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("应用核心信息")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.secondary)
-
-                    // 网址输入
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("网页地址 (URL)")
-                            .font(.caption.bold())
-                        HStack {
-                            TextField("https://example.com", text: $vm.batchExecutor.tasks[index].config.url)
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of: vm.batchExecutor.tasks[index].config.url) { _, newValue in
-                                    vm.autoFillAppName(for: task.id, from: newValue)
-                                }
-
-                            if !vm.batchExecutor.tasks[index].config.url.isEmpty {
+                    } else {
+                        HStack(spacing: 8) {
+                            if case .success(let outputs, _) = task.status, let first = outputs.first {
                                 Button {
-                                    vm.batchExecutor.tasks[index].config.url = ""
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first.path)])
                                 } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    // 应用名称 与 应用版本号 (并排排布)
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("应用名称")
-                                .font(.caption.bold())
-                            TextField("例如 GitHub", text: $vm.batchExecutor.tasks[index].config.name)
-                                .textFieldStyle(.roundedBorder)
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("应用版本号")
-                                    .font(.caption.bold())
-
-                                Spacer()
-
-                                if let pakeVer = vm.envStatus?.pakeVersion, !pakeVer.isEmpty,
-                                   vm.batchExecutor.tasks[index].config.appVersion != pakeVer {
-                                    Button("设为 Pake 版本 (\(pakeVer))") {
-                                        vm.batchExecutor.tasks[index].config.appVersion = pakeVer
-                                    }
-                                    .font(.caption2)
-                                    .buttonStyle(.link)
+                                    Label("在访达中显示", systemImage: "folder")
                                 }
                             }
 
-                            TextField(vm.envStatus?.pakeVersion ?? "3.18.0", text: $vm.batchExecutor.tasks[index].config.appVersion)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 140)
+                            Button {
+                                Task {
+                                    await vm.batchExecutor.buildSingleTask(id: task.id)
+                                }
+                            } label: {
+                                Label(task.status == .idle ? "立即打包此应用" : "重新打包此应用", systemImage: "hammer.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(task.config.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.batchExecutor.isBatchRunning)
                         }
-                    }
-
-                    // 图标选择器
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("应用图标")
-                            .font(.caption.bold())
-                        IconPickerView(iconPath: $vm.batchExecutor.tasks[index].config.iconPath)
                     }
                 }
-                .padding(8)
+
+                // Segmented 标签页切换条
+                Picker("", selection: $vm.selectedDetailTab) {
+                    ForEach(DetailTab.allCases) { tab in
+                        if tab == .advanced && task.config.hasCustomAdvancedSettings {
+                            Text("\(tab.rawValue) •").tag(tab)
+                        } else {
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 420)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            // 构建结果横幅（成功或失败时在任意标签页均立即可见）
+            if case .success = task.status {
+                ResultBannerView(task: task) {
+                    withAnimation {
+                        vm.isLogExpanded = true
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+            } else if case .failure = task.status {
+                ResultBannerView(task: task) {
+                    withAnimation {
+                        vm.isLogExpanded = true
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
             }
 
-            // 卡片 2：窗口与外观设置
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("窗口与外观参数")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.secondary)
+            // 标签页主体（原生 macOS Grouped Form）
+            switch vm.selectedDetailTab {
+            case .general:
+                generalTabForm(index: index, taskId: task.id)
+            case .output:
+                outputTabForm(index: index, taskId: task.id)
+            case .advanced:
+                AdvancedOptionsView(config: $vm.batchExecutor.tasks[index].config)
+            }
+        }
+    }
 
-                    HStack(spacing: 20) {
-                        HStack(spacing: 6) {
-                            Text("宽:")
-                                .font(.caption.bold())
-                                .fixedSize()
-                            TextField("1200", value: $vm.batchExecutor.tasks[index].config.width, format: .number)
+    // MARK: - Tab 1: 通用与外观
+    @ViewBuilder
+    private func generalTabForm(index: Int, taskId: UUID) -> some View {
+        Form {
+            Section("应用核心信息") {
+                LabeledContent("网页地址 (URL)") {
+                    HStack(spacing: 6) {
+                        TextField("", text: $vm.batchExecutor.tasks[index].config.url, prompt: Text("https://example.com"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: vm.batchExecutor.tasks[index].config.url) { _, newValue in
+                                vm.autoFillAppName(for: taskId, from: newValue)
+                            }
+
+                        if !vm.batchExecutor.tasks[index].config.url.isEmpty {
+                            Button {
+                                vm.batchExecutor.tasks[index].config.url = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                LabeledContent("应用名称") {
+                    TextField("", text: $vm.batchExecutor.tasks[index].config.name, prompt: Text("例如 GitHub"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                LabeledContent("应用版本号") {
+                    HStack(spacing: 10) {
+                        TextField("", text: $vm.batchExecutor.tasks[index].config.appVersion, prompt: Text(vm.envStatus?.pakeVersion ?? "3.18.0"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+
+                        if let pakeVer = vm.envStatus?.pakeVersion, !pakeVer.isEmpty,
+                           vm.batchExecutor.tasks[index].config.appVersion != pakeVer {
+                            Button("设为 Pake 版本 (\(pakeVer))") {
+                                vm.batchExecutor.tasks[index].config.appVersion = pakeVer
+                            }
+                            .font(.caption)
+                            .buttonStyle(.link)
+                        }
+
+                        Spacer()
+                    }
+                }
+
+                LabeledContent("应用图标") {
+                    IconPickerView(iconPath: $vm.batchExecutor.tasks[index].config.iconPath)
+                }
+            }
+
+            Section("窗口与外观") {
+                LabeledContent("默认窗口尺寸") {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 5) {
+                            Text("宽")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("", value: $vm.batchExecutor.tasks[index].config.width, format: .number.grouping(.never), prompt: Text("1200"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 72)
+                        }
+
+                        HStack(spacing: 5) {
+                            Text("高")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("", value: $vm.batchExecutor.tasks[index].config.height, format: .number.grouping(.never), prompt: Text("780"))
+                                .labelsHidden()
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 72)
                             Text("px")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .fixedSize()
                         }
 
-                        HStack(spacing: 6) {
-                            Text("高:")
-                                .font(.caption.bold())
-                                .fixedSize()
-                            TextField("780", value: $vm.batchExecutor.tasks[index].config.height, format: .number)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 72)
-                            Text("px")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                        }
-
-                        Button("恢复默认尺寸") {
+                        Button("恢复默认 (1200×780)") {
                             vm.batchExecutor.tasks[index].config.width = 1200
                             vm.batchExecutor.tasks[index].config.height = 780
                         }
                         .font(.caption)
                         .buttonStyle(.link)
-                        .fixedSize()
 
                         Spacer()
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 24) {
-                            Toggle("隐藏标题栏 (沉浸式外观)", isOn: $vm.batchExecutor.tasks[index].config.hideTitleBar)
-                                .toggleStyle(.checkbox)
-                                .fixedSize()
-
-                            Toggle("深色模式", isOn: $vm.batchExecutor.tasks[index].config.darkMode)
-                                .toggleStyle(.checkbox)
-                                .fixedSize()
-                        }
-
-                        Toggle("详细调试日志 (Verbose 输出)", isOn: $vm.batchExecutor.tasks[index].config.verboseDebug)
-                            .toggleStyle(.checkbox)
-                            .fixedSize()
                     }
                 }
-                .padding(8)
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "隐藏标题栏兼容性提示",
+                        message: "部分网站顶部导航栏在隐藏原生标题栏后可能与红黄绿窗口按钮重叠或出现拖拽兼容问题，因此默认关闭，建议确认站点适配后再按需开启。"
+                    )
+                } label: {
+                    Toggle("隐藏标题栏（沉浸式外观）", isOn: $vm.batchExecutor.tasks[index].config.hideTitleBar)
+                }
+                Toggle("深色模式", isOn: $vm.batchExecutor.tasks[index].config.darkMode)
+                Toggle("详细调试日志 (Verbose 输出)", isOn: $vm.batchExecutor.tasks[index].config.verboseDebug)
             }
+        }
+        .formStyle(.grouped)
+    }
 
-            // 卡片 3：高级选项与网页注入 (折叠护栏与教学提示)
-            AdvancedOptionsView(config: $vm.batchExecutor.tasks[index].config)
-
-            // 卡片 4：构建输出与自动归类设置
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("构建输出与自动归类")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 20) {
-                        Text("产物格式:")
-                            .font(.caption.bold())
-                            .fixedSize()
-
-                        Picker("", selection: $vm.batchExecutor.tasks[index].config.targetFormat) {
-                            ForEach(PakeTargetFormat.allCases) { format in
-                                Text(format.displayName).tag(format)
-                            }
+    // MARK: - Tab 2: 输出与部署
+    @ViewBuilder
+    private func outputTabForm(index: Int, taskId: UUID) -> some View {
+        Form {
+            Section("构建格式与输出目录") {
+                LabeledContent("产物格式") {
+                    Picker("", selection: $vm.batchExecutor.tasks[index].config.targetFormat) {
+                        ForEach(PakeTargetFormat.allCases) { format in
+                            Text(format.displayName).tag(format)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 240)
-
-                        Spacer()
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                }
 
-                    Toggle("同时生成发布用 .zip 绿色归档包 (便于分发或上传 Releases)", isOn: $vm.batchExecutor.tasks[index].config.generateZipArchive)
-                        .toggleStyle(.checkbox)
+                LabeledContent("输出目标目录") {
+                    HStack(spacing: 8) {
+                        Text(vm.batchExecutor.tasks[index].config.outputDir.path)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color(NSColor.textBackgroundColor))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button("更改...") {
+                            vm.selectOutputDirectory(for: taskId)
+                        }
                         .fixedSize()
 
-                    if vm.batchExecutor.tasks[index].config.targetFormat == .dmg {
-                        Divider()
-                        DmgCustomizationView(config: $vm.batchExecutor.tasks[index].config)
+                        Button {
+                            NSWorkspace.shared.open(vm.batchExecutor.tasks[index].config.outputDir)
+                        } label: {
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                        .help("在访达中打开此目录")
+                        .fixedSize()
                     }
+                }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("输出目标目录:")
-                            .font(.caption.bold())
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "发布用 .zip 绿色归档包",
+                        message: "使用 macOS 原生 ditto 工具打包，完整保留应用代码签名与符号链接，适合直接上传 GitHub Releases 或团队分享。"
+                    )
+                } label: {
+                    Toggle("同时生成发布用 .zip 绿色归档包", isOn: $vm.batchExecutor.tasks[index].config.generateZipArchive)
+                }
+            }
 
+            if vm.batchExecutor.tasks[index].config.targetFormat == .dmg {
+                Section("DMG 视觉定制") {
+                    DmgCustomizationView(config: $vm.batchExecutor.tasks[index].config)
+                }
+            }
+
+            Section("自动归类部署") {
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "自动归类部署说明",
+                        message: "构建完成后将自动创建目标分类子目录并平滑替换旧版本，同时刷新 LaunchServices 索引，让应用即刻出现在启动台与 Spotlight 搜索中。"
+                    )
+                } label: {
+                    Toggle("构建完成后自动安装部署至分类目录", isOn: $vm.batchExecutor.tasks[index].config.autoInstall)
+                }
+
+                if vm.batchExecutor.tasks[index].config.autoInstall {
+                    LabeledContent("常用路径预设") {
                         HStack(spacing: 8) {
-                            Text(vm.batchExecutor.tasks[index].config.outputDir.path)
+                            presetDirButton(index: index, label: "/Applications/Pake (推荐)", path: "/Applications/Pake")
+                            presetDirButton(index: index, label: "~/Applications/Pake (免提权)", path: "~/Applications/Pake")
+                            presetDirButton(index: index, label: "/Applications (系统根)", path: "/Applications")
+                        }
+                    }
+
+                    LabeledContent("安装目标路径") {
+                        HStack(spacing: 8) {
+                            TextField("", text: $vm.batchExecutor.tasks[index].config.installDirectory, prompt: Text("/Applications/Pake"))
+                                .labelsHidden()
+                                .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color(NSColor.textBackgroundColor))
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Button("更改目录...") {
-                                vm.selectOutputDirectory(for: task.id)
+                            Button("浏览...") {
+                                vm.selectInstallDirectory(for: taskId)
                             }
-                            .fixedSize()
-
-                            Button {
-                                NSWorkspace.shared.open(vm.batchExecutor.tasks[index].config.outputDir)
-                            } label: {
-                                Image(systemName: "arrow.up.right.square")
-                            }
-                            .help("在访达中打开此目录")
-                            .fixedSize()
+                            .controlSize(.small)
                         }
                     }
-
-                    Divider()
-
-                    // 自动归类安装到指定目录
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle("构建完成后自动安装部署至分类目录", isOn: $vm.batchExecutor.tasks[index].config.autoInstall)
-                            .toggleStyle(.checkbox)
-                            .font(.subheadline.bold())
-
-                        if vm.batchExecutor.tasks[index].config.autoInstall {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("选择或指定分类归类目录:")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.secondary)
-
-                                HStack(spacing: 8) {
-                                    presetDirButton(index: index, label: "/Applications/Pake (推荐)", path: "/Applications/Pake")
-                                    presetDirButton(index: index, label: "~/Applications/Pake (免提权)", path: "~/Applications/Pake")
-                                    presetDirButton(index: index, label: "/Applications (系统根)", path: "/Applications")
-                                }
-
-                                HStack(spacing: 8) {
-                                    TextField("/Applications/Pake", text: $vm.batchExecutor.tasks[index].config.installDirectory)
-                                        .textFieldStyle(.roundedBorder)
-                                        .font(.system(size: 11, design: .monospaced))
-
-                                    Button("浏览...") {
-                                        vm.selectInstallDirectory(for: task.id)
-                                    }
-                                    .controlSize(.small)
-                                }
-
-                                Text("💡 提示：将自动创建目标分类子目录并平滑替换旧版本，自动加入 macOS 启动台与 Spotlight 聚焦搜索，免去手动拖拽。")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(10)
-                            .background(Color.accentColor.opacity(0.06))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                    }
-                }
-                .padding(8)
-            }
-
-            // 结果与产物卡片
-            ResultBannerView(task: task) {
-                withAnimation {
-                    vm.isLogExpanded = true
                 }
             }
         }
+        .formStyle(.grouped)
     }
 
     private var emptySelectionView: some View {
@@ -646,12 +639,11 @@ struct ContentView: View {
             Text("未选择应用")
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Text("请在左侧选择一个应用或点击顶部「+ 新建应用」")
+            Text("请在左侧选择一个应用或点击左侧「+」新建应用")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.vertical, 80)
     }
 
     private func statusBadgeColor(_ status: BatchTaskStatus) -> Color {

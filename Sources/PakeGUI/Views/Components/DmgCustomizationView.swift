@@ -11,30 +11,21 @@ struct DmgCustomizationView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("DMG 安装窗口视觉风格:")
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if config.dmgStyle != .pakeDefault {
-                    Text("Retina 128px 图标排版")
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.14))
-                        .foregroundStyle(Color.accentColor)
-                        .clipShape(Capsule())
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Picker("安装窗口风格", selection: $config.dmgStyle) {
+                    ForEach(DmgBackgroundStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
                 }
-            }
+                .pickerStyle(.segmented)
+                .labelsHidden()
 
-            // 风格选择胶囊组
-            Picker("", selection: $config.dmgStyle) {
-                ForEach(DmgBackgroundStyle.allCases) { style in
-                    Text(style.displayName).tag(style)
-                }
+                InfoPopoverButton(
+                    title: "DMG 定制说明",
+                    message: "选择非默认风格时，将使用 CoreGraphics 渲染 1360×840 Retina 背景图并自动完成 128px 图标排版。首次生成时 macOS 会请求一次「控制 Finder」权限，点击允许即可。"
+                )
             }
-            .pickerStyle(.segmented)
 
             // 实时迷你预览 + 详细配置
             if config.dmgStyle != .pakeDefault {
@@ -53,7 +44,7 @@ struct DmgCustomizationView: View {
                         // 自定义背景图选择
                         if config.dmgStyle == .custom {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("自定义背景图片 (推荐 1360×840 PNG):")
+                                Text("自定义背景图片 (推荐 1360×840 PNG)")
                                     .font(.caption.bold())
 
                                 HStack(spacing: 6) {
@@ -63,11 +54,10 @@ struct DmgCustomizationView: View {
                                     .controlSize(.small)
 
                                     if config.customDmgBackgroundPath != nil {
-                                        Button("清除") {
+                                        Button("清除", role: .destructive) {
                                             config.customDmgBackgroundPath = nil
                                         }
                                         .controlSize(.small)
-                                        .foregroundStyle(.red)
                                     }
                                 }
 
@@ -86,27 +76,27 @@ struct DmgCustomizationView: View {
 
                         // 自定义挂载卷标名
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("DMG 挂载卷标名 (选填):")
+                            Text("挂载卷标名 (选填)")
                                 .font(.caption.bold())
                             TextField(
-                                displayAppName,
+                                "",
                                 text: Binding(
                                     get: { config.dmgVolumeName ?? "" },
                                     set: { config.dmgVolumeName = $0.isEmpty ? nil : $0 }
-                                )
+                                ),
+                                prompt: Text(displayAppName)
                             )
+                            .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .font(.caption)
                         }
 
-                        Text("💡 首次生成定制 DMG 时，macOS 会请求一次「控制 Finder」权限用于写入图标排版，点击允许即可。")
+                        Text("Retina 128px 图标排版 · UDZO 压缩")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
                     }
                 }
-                .padding(10)
-                .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.top, 2)
             }
         }
     }

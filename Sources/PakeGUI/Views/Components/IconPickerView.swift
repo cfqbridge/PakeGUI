@@ -66,10 +66,15 @@ struct IconPickerView: View {
                             Text("清除")
                         }
                     }
+
+                    InfoPopoverButton(
+                        title: "应用图标说明",
+                        message: "支持 .icns、.png、.ico 格式图标。留空或路径失效时，构建过程将自动尝试抓取目标网站的 Favicon。"
+                    )
                 }
 
                 if isFileMissing, let path = trimmedPath {
-                    Text("⚠️ 图标文件不存在: \(URL(fileURLWithPath: path).lastPathComponent) (构建时将自动抓取网站 Favicon)")
+                    Text("⚠️ 图标文件不存在: \(URL(fileURLWithPath: path).lastPathComponent)（构建时将自动回退抓取 Favicon）")
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .lineLimit(1)
@@ -81,7 +86,7 @@ struct IconPickerView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 } else {
-                    Text("支持 .icns、.png、.ico 格式；留空或失效时将自动提取网站 Favicon")
+                    Text("未指定图标（自动抓取网站 Favicon）")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }

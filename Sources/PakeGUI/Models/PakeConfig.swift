@@ -93,6 +93,14 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         return false
     }
 
+    public var hasCustomAdvancedSettings: Bool {
+        showSystemTray ||
+        !newWindow ||
+        (userAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
+        (injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
+        (customCss?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+    }
+
     public init(
         url: String = "",
         name: String = "",
@@ -100,7 +108,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         iconPath: String? = nil,
         width: Int? = 1200,
         height: Int? = 780,
-        hideTitleBar: Bool = true,
+        hideTitleBar: Bool = false,
         darkMode: Bool = false,
         targetFormat: PakeTargetFormat = .dmg,
         outputDir: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads"),
@@ -154,7 +162,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.iconPath = try c.decodeIfPresent(String.self, forKey: .iconPath)
         self.width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 1200
         self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 780
-        self.hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? true
+        self.hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? false
         self.darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false
         self.targetFormat = try c.decodeIfPresent(PakeTargetFormat.self, forKey: .targetFormat) ?? .dmg
         self.outputDir = try c.decodeIfPresent(URL.self, forKey: .outputDir) ?? defaultDownloads
