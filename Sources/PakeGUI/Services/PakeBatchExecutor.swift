@@ -160,6 +160,8 @@ public final class PakeBatchExecutor: ObservableObject {
 
         currentBuildStage = .preparing
         currentStageDetail = "正在检测工具链与生成参数..."
+        tasks[startIndex].installedAppPath = nil
+        tasks[startIndex].zipArchivePath = nil
         tasks[startIndex].status = .running(startedAt: startTime)
 
         let result = await singleExecutor.run(config: config)
@@ -168,6 +170,11 @@ public final class PakeBatchExecutor: ObservableObject {
         guard let currentIndex = tasks.firstIndex(where: { $0.id == id }) else { return }
         switch result {
         case .success(let outputs):
+            if isCancellationRequested {
+                tasks[currentIndex].status = .idle
+                appendLog("\(logPrefix) ⏹ 任务 [\(taskTitle)] 已由用户中止。")
+                return
+            }
             if config.needsCustomDmg || config.autoInstall || config.generateZipArchive {
                 currentBuildStage = .postProcessing
                 currentStageDetail = config.needsCustomDmg ? "正在渲染定制 DMG 与执行部署..." : "正在执行部署与归档..."
@@ -184,15 +191,21 @@ public final class PakeBatchExecutor: ObservableObject {
             tasks[currentIndex].status = .success(outputs: post.finalOutputs, duration: duration)
             appendLog("\(logPrefix) ✔ 任务 [\(taskTitle)] 全部就绪 (耗时: \(String(format: "%.1f", duration))s)")
         case .failure(let error):
-            let hint = (error as NSError).userInfo[NSLocalizedRecoverySuggestionErrorKey] as? String
-            tasks[currentIndex].status = .failure(message: error.localizedDescription, hint: hint)
-            appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 打包失败: \(error.localizedDescription)")
+            if isCancellationRequested {
+                tasks[currentIndex].status = .idle
+                appendLog("\(logPrefix) ⏹ 任务 [\(taskTitle)] 已由用户中止。")
+            } else {
+                let hint = (error as NSError).userInfo[NSLocalizedRecoverySuggestionErrorKey] as? String
+                tasks[currentIndex].status = .failure(message: error.localizedDescription, hint: hint)
+                appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 打包失败: \(error.localizedDescription)")
+            }
         }
     }
 
     public func stopBatch() {
         guard isBatchRunning else { return }
         isCancellationRequested = true
+        currentStageDetail = "正在中止当前任务..."
         appendLog("[PakeQueue] ⚠️ 收到中止指令，正在停止当前构建进程...")
         singleExecutor.terminate()
 
@@ -201,8 +214,6 @@ public final class PakeBatchExecutor: ObservableObject {
                 tasks[i].status = .idle
             }
         }
-        isBatchRunning = false
-        currentRunningTaskId = nil
     }
 
     // MARK: - 任务清单备份与导出 / 导入

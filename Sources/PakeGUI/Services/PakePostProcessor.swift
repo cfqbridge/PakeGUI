@@ -27,7 +27,7 @@ public enum PakePostProcessor {
     ) async -> PostProcessResult {
         var result = PostProcessResult(finalOutputs: outputs)
 
-        // 1. 定位源 .app 路径（若是 DMG 则自动无感挂载提取）
+        // 1. 定位源 .app 路径（若是 DMG 则异步无感挂载提取）
         var sourceAppURL: URL? = nil
         var temporaryMountPoint: URL? = nil
 
@@ -45,73 +45,73 @@ public enum PakePostProcessor {
                 let mount = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PakeGUI_Mount_\(UUID().uuidString)")
                 do {
                     try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-                    let attach = Process()
-                    attach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                    attach.arguments = ["attach", "-nobrowse", "-readonly", dmgURL.path, "-mountpoint", mount.path]
-                    try attach.run()
-                    attach.waitUntilExit()
+                    let attach = await runProcess(
+                        executable: "/usr/bin/hdiutil",
+                        arguments: ["attach", "-nobrowse", "-readonly", dmgURL.path, "-mountpoint", mount.path]
+                    )
 
-                    if attach.terminationStatus == 0 {
+                    if attach.code == 0 {
                         temporaryMountPoint = mount
                         let contents = try FileManager.default.contentsOfDirectory(at: mount, includingPropertiesForKeys: nil)
                         if let app = contents.first(where: { $0.pathExtension.lowercased() == "app" }) {
                             sourceAppURL = app
                         }
+                    } else {
+                        try? FileManager.default.removeItem(at: mount)
                     }
                 } catch {
+                    try? FileManager.default.removeItem(at: mount)
                     log("[后期处理] ⚠️ 挂载 DMG 提取 App 失败: \(error.localizedDescription)")
                 }
             }
         }
 
-        defer {
-            // 清理临时挂载点
-            if let mount = temporaryMountPoint {
-                let detach = Process()
-                detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                detach.arguments = ["detach", mount.path, "-force"]
-                try? detach.run()
-                detach.waitUntilExit()
-                try? FileManager.default.removeItem(at: mount)
-            }
-        }
-
         guard let appURL = sourceAppURL else {
+            await cleanupMountPoint(temporaryMountPoint)
             return result
         }
 
-        // 2. 自动安装到指定分类目录 (Auto-Install)
+        // 2. 自动安装到指定分类目录 (Auto-Install，带 Bundle ID 防误删校验与同名自动重命名)
         if config.autoInstall {
             let rawDir = config.installDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
             let expandedDir = (rawDir.isEmpty ? "/Applications/Pake" : (rawDir as NSString).expandingTildeInPath)
             let destDirURL = URL(fileURLWithPath: expandedDir)
-            let appName = appURL.lastPathComponent
-            let destAppURL = destDirURL.appendingPathComponent(appName)
 
             log("\n[自动归类] 🚀 正在执行应用部署至指定归类目录: \(destDirURL.path)...")
 
             do {
                 try FileManager.default.createDirectory(at: destDirURL, withIntermediateDirectories: true)
 
-                if FileManager.default.fileExists(atPath: destAppURL.path) {
-                    log("[自动归类] ℹ️ 检测到已存在历史版本，正在平滑替换: \(destAppURL.path)")
-                    try FileManager.default.removeItem(at: destAppURL)
+                let target = resolveDestinationAppURL(
+                    sourceAppURL: appURL,
+                    in: destDirURL,
+                    log: log
+                )
+
+                if target.shouldTrashExisting {
+                    log("[自动归类] ℹ️ 检测到同源历史版本 (\(target.bundleID ?? "unknown"))，正在安全移入废纸篓并更新: \(target.url.path)")
+                    do {
+                        try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
+                    } catch {
+                        // 某些不支持废纸篓的卷回退为直接移除
+                        try FileManager.default.removeItem(at: target.url)
+                    }
                 }
 
-                try FileManager.default.copyItem(at: appURL, to: destAppURL)
-                log("[自动归类] ✔ 部署成功: \(destAppURL.path)")
+                try FileManager.default.copyItem(at: appURL, to: target.url)
+                log("[自动归类] ✔ 部署成功: \(target.url.path)")
 
                 // 刷新 macOS LaunchServices 索引
-                NSWorkspace.shared.noteFileSystemChanged(destAppURL.path)
+                NSWorkspace.shared.noteFileSystemChanged(target.url.path)
                 log("[自动归类] 💡 已加入系统 Launchpad 启动台与 Spotlight 聚焦搜索，支持随时全局唤醒。")
 
-                result.installedAppPath = destAppURL.path
+                result.installedAppPath = target.url.path
             } catch {
                 log("[自动归类] ⚠️ 部署至 \(destDirURL.path) 失败 (可能受限于权限): \(error.localizedDescription)。建议使用免提权的 ~/Applications/Pake 目录。")
             }
         }
 
-        // 3. 同时生成发布用 Zip 绿色归档包
+        // 3. 同时生成发布用 Zip 绿色归档包（后台线程执行 ditto 避免阻塞主线程 UI）
         if config.generateZipArchive {
             let zipName = "\(appURL.deletingPathExtension().lastPathComponent).zip"
             let zipURL = config.outputDir.appendingPathComponent(zipName)
@@ -123,13 +123,12 @@ public enum PakePostProcessor {
                     try? FileManager.default.removeItem(at: zipURL)
                 }
 
-                let ditto = Process()
-                ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                ditto.arguments = ["-c", "-k", "--keepParent", appURL.path, zipURL.path]
-                try ditto.run()
-                ditto.waitUntilExit()
+                let ditto = await runProcess(
+                    executable: "/usr/bin/ditto",
+                    arguments: ["-c", "-k", "--keepParent", appURL.path, zipURL.path]
+                )
 
-                if ditto.terminationStatus == 0 {
+                if ditto.code == 0 {
                     let attrs = try FileManager.default.attributesOfItem(atPath: zipURL.path)
                     let size = (attrs[.size] as? Int64) ?? 0
                     let outputItem = PakeOutputItem(path: zipURL.path, sizeBytes: size, format: "zip")
@@ -137,12 +136,15 @@ public enum PakePostProcessor {
                     result.finalOutputs.append(outputItem)
                     log("[绿色归档] ✔ 归档生成完成！文件大小: \(outputItem.formattedSize)")
                 } else {
-                    log("[绿色归档] ⚠️ ditto 压缩退出码非 0: \(ditto.terminationStatus)")
+                    log("[绿色归档] ⚠️ ditto 压缩退出码非 0 (\(ditto.code)): \(ditto.stderr)")
                 }
             } catch {
                 log("[绿色归档] ⚠️ 生成 Zip 压缩包失败: \(error.localizedDescription)")
             }
         }
+
+        // 卸载临时挂载点（必须在删除过渡 .app 之前完成）
+        await cleanupMountPoint(temporaryMountPoint)
 
         // 4. 封装专属定制 DMG (当用户选择了自定义视觉主题或自定义卷标时)
         if config.needsCustomDmg {
@@ -169,5 +171,88 @@ public enum PakePostProcessor {
         }
 
         return result
+    }
+
+    // MARK: - Bundle ID 冲突检测与自动改名
+
+    private static func resolveDestinationAppURL(
+        sourceAppURL: URL,
+        in destDirURL: URL,
+        log: (String) -> Void
+    ) -> (url: URL, shouldTrashExisting: Bool, bundleID: String?) {
+        let baseName = sourceAppURL.deletingPathExtension().lastPathComponent
+        let sourceBundleID = readBundleIdentifier(at: sourceAppURL)
+        let primaryURL = destDirURL.appendingPathComponent("\(baseName).app")
+
+        guard FileManager.default.fileExists(atPath: primaryURL.path) else {
+            return (primaryURL, false, sourceBundleID)
+        }
+
+        let existingBundleID = readBundleIdentifier(at: primaryURL)
+        if let srcID = sourceBundleID, !srcID.isEmpty, existingBundleID == srcID {
+            return (primaryURL, true, srcID)
+        }
+
+        log("[自动归类] ⚠️ 目标目录已存在同名但不同来源的应用 (\(existingBundleID ?? "未知 Bundle ID"))，已保留原应用并自动寻找新名称...")
+
+        var suffix = 2
+        while suffix < 1000 {
+            let candidate = destDirURL.appendingPathComponent("\(baseName) (\(suffix)).app")
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                log("[自动归类] 🔀 自动重命名为: \(candidate.lastPathComponent)")
+                return (candidate, false, sourceBundleID)
+            }
+            let candidateID = readBundleIdentifier(at: candidate)
+            if let srcID = sourceBundleID, !srcID.isEmpty, candidateID == srcID {
+                log("[自动归类] 🔀 匹配到此前自动重命名的同源副本: \(candidate.lastPathComponent)")
+                return (candidate, true, srcID)
+            }
+            suffix += 1
+        }
+
+        let fallback = destDirURL.appendingPathComponent("\(baseName) (\(UUID().uuidString.prefix(4))).app")
+        return (fallback, false, sourceBundleID)
+    }
+
+    private static func readBundleIdentifier(at appURL: URL) -> String? {
+        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let bundleID = plist["CFBundleIdentifier"] as? String else {
+            return nil
+        }
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func cleanupMountPoint(_ mount: URL?) async {
+        guard let mount else { return }
+        _ = await runProcess(
+            executable: "/usr/bin/hdiutil",
+            arguments: ["detach", mount.path, "-force"]
+        )
+        try? FileManager.default.removeItem(at: mount)
+    }
+
+    private static func runProcess(executable: String, arguments: [String]) async -> (code: Int32, stderr: String) {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                let errPipe = Pipe()
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = errPipe
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    let errStr = String(data: errData, encoding: .utf8) ?? ""
+                    continuation.resume(returning: (process.terminationStatus, errStr))
+                } catch {
+                    continuation.resume(returning: (-1, error.localizedDescription))
+                }
+            }
+        }
     }
 }
