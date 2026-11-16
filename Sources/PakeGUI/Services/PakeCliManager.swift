@@ -40,7 +40,7 @@ public final class PakeCliManager: ObservableObject {
     }
 
     /// 执行指定的 CLI 维护动作
-    public func executeUpgrade(method: UpgradeMethod) async -> Bool {
+    public func executeUpgrade(method: UpgradeMethod, isolateHomebrew: Bool = false) async -> Bool {
         guard !isRunning else { return false }
 
         self.isRunning = true
@@ -56,10 +56,10 @@ public final class PakeCliManager: ObservableObject {
         switch method {
         case .homebrew:
             executableName = "brew"
-            arguments = ["upgrade", "pake"]
+            arguments = ["upgrade", "--formula", "pake"]
         case .homebrewReinstall:
             executableName = "brew"
-            arguments = ["reinstall", "pake"]
+            arguments = ["reinstall", "--formula", "pake"]
         case .npm:
             executableName = "npm"
             arguments = ["install", "-g", "pake-cli@latest"]
@@ -79,10 +79,22 @@ public final class PakeCliManager: ObservableObject {
         log("🚀 开始执行: \(executablePath) \(arguments.joined(separator: " "))")
         log("ℹ️ 正在调取系统包管理器更新 Pake CLI...")
 
+        var processEnv = PakeEnvironment.fullPathEnvironment
+        if executableName == "brew" {
+            if isolateHomebrew {
+                // 可选隔离模式：禁止 Homebrew 升级或重装时联动升级其他无关软件，并跳过全局旧版本清理
+                processEnv["HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK"] = "1"
+                processEnv["HOMEBREW_NO_INSTALL_CLEANUP"] = "1"
+                log("ℹ️ 已启用 Homebrew 隔离模式（HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1），仅更新 Pake，不联动升级其他无关 Brew 软件。")
+            } else {
+                log("ℹ️ 当前使用 Homebrew 默认更新策略（若共享底层依赖更新，可能会顺带升级关联的 Brew 软件）。")
+            }
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = PakeEnvironment.fullPathEnvironment
+        process.environment = processEnv
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -96,7 +108,7 @@ public final class PakeCliManager: ObservableObject {
             let data = handle.availableData
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
             let lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 for line in lines {
                     self?.log("[STDOUT] \(line)")
                 }
@@ -108,27 +120,42 @@ public final class PakeCliManager: ObservableObject {
             let data = handle.availableData
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
             let lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 for line in lines {
                     self?.log("[STDERR] \(line)")
                 }
             }
         }
 
-        let exitCode: Int32 = await withCheckedContinuation { continuation in
+        let (exitCode, remainingOut, remainingErr): (Int32, Data, Data) = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try process.run()
                     process.waitUntilExit()
-                    continuation.resume(returning: process.terminationStatus)
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    continuation.resume(returning: (process.terminationStatus, tailOut, tailErr))
                 } catch {
-                    continuation.resume(returning: -1)
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    continuation.resume(returning: (-1, Data(), Data()))
                 }
             }
         }
 
-        outPipe.fileHandleForReading.readabilityHandler = nil
-        errPipe.fileHandleForReading.readabilityHandler = nil
+        if !remainingOut.isEmpty, let text = String(data: remainingOut, encoding: .utf8) {
+            for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                log("[STDOUT] \(line)")
+            }
+        }
+        if !remainingErr.isEmpty, let text = String(data: remainingErr, encoding: .utf8) {
+            for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                log("[STDERR] \(line)")
+            }
+        }
+
         self.activeProcess = nil
         self.lastExitCode = exitCode
         self.isRunning = false

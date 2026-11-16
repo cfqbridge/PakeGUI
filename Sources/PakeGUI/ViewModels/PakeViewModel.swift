@@ -20,6 +20,7 @@ public final class PakeViewModel: ObservableObject {
     @Published public var importSheetInput: String = ""
     @Published public var isShowingMaintenanceSheet: Bool = false
     @Published public var selectedUpgradeMethod: PakeCliManager.UpgradeMethod = .homebrew
+    @Published public var isolateBrewUpgrade: Bool = false
 
     public var batchExecutor = PakeBatchExecutor()
     public var cliManager = PakeCliManager()
@@ -69,7 +70,10 @@ public final class PakeViewModel: ObservableObject {
 
     public func executeCliUpgrade() {
         Task {
-            let success = await cliManager.executeUpgrade(method: selectedUpgradeMethod)
+            let success = await cliManager.executeUpgrade(
+                method: selectedUpgradeMethod,
+                isolateHomebrew: isolateBrewUpgrade
+            )
             if success {
                 await refreshEnvironment()
             }

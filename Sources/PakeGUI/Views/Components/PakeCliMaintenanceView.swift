@@ -255,6 +255,21 @@ struct PakeCliMaintenanceView: View {
                             }
                         }
                         .pickerStyle(.radioGroup)
+                        .labelsHidden()
+
+                        if vm.selectedUpgradeMethod == .homebrew || vm.selectedUpgradeMethod == .homebrewReinstall {
+                            HStack(spacing: 6) {
+                                Toggle("启用 Homebrew 隔离模式（仅更新 Pake，不联动升级其他 Brew 软件）", isOn: $vm.isolateBrewUpgrade)
+                                    .toggleStyle(.checkbox)
+                                    .font(.caption)
+
+                                InfoPopoverButton(
+                                    title: "Homebrew 隔离模式说明",
+                                    message: "默认模式下 Homebrew 会按标准策略检查并联动升级共享依赖的关联软件（耗时较长）。勾选此项将注入 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 与 HOMEBREW_NO_INSTALL_CLEANUP=1，仅更新 Pake 及其直接依赖。"
+                                )
+                            }
+                            .padding(.top, 4)
+                        }
                     }
                     .padding(.top, 4)
 
