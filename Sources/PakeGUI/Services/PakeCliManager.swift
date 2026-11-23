@@ -8,6 +8,7 @@ public final class PakeCliManager: ObservableObject {
     @Published public var consoleLogs: [String] = []
     @Published public var lastExitCode: Int32? = nil
     @Published public var successMessage: String? = nil
+    @Published public var noticeMessage: String? = nil
     @Published public var errorMessage: String? = nil
 
     private var activeProcess: Process?
@@ -48,6 +49,7 @@ public final class PakeCliManager: ObservableObject {
         self.consoleLogs.removeAll()
         self.lastExitCode = nil
         self.successMessage = nil
+        self.noticeMessage = nil
         self.errorMessage = nil
 
         let executableName: String
@@ -161,8 +163,16 @@ public final class PakeCliManager: ObservableObject {
         self.isRunning = false
 
         if exitCode == 0 {
-            log("🎉 执行完成！命令退出码: 0")
-            self.successMessage = "Pake CLI 维护升级成功！编译核心已刷新。"
+            let brewAlreadyInstalled = (method == .homebrew) && consoleLogs.contains {
+                $0.localizedCaseInsensitiveContains("already installed")
+            }
+            if brewAlreadyInstalled {
+                log("ℹ️ Homebrew 仓库当前已是最新可用版本，未发生版本变更；不同包管理器渠道（Homebrew / npm）可能存在数小时的同步差异。")
+                self.noticeMessage = "Homebrew 渠道当前已是最新，未发生版本变更（不同渠道可能存在数小时同步差异）。"
+            } else {
+                log("🎉 执行完成！命令退出码: 0")
+                self.successMessage = "Pake CLI 维护升级成功！编译核心已刷新。"
+            }
             return true
         } else {
             log("⚠️ 执行退出，退出码: \(exitCode)")

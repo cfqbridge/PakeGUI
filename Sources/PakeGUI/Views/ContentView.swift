@@ -74,8 +74,17 @@ struct ContentView: View {
                     .font(.title2)
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("PakeGUI")
-                        .font(.headline.bold())
+                    HStack(spacing: 6) {
+                        Text("PakeGUI")
+                            .font(.headline.bold())
+                        Text("v\(PakeTaskSuite.currentAppVersion)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.12))
+                            .foregroundStyle(.secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
                     Text("网页原生应用工作台")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

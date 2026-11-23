@@ -11,12 +11,12 @@ struct EnvironmentBadgeView: View {
             HStack(spacing: 7) {
                 if let status = status {
                     if status.hasUpdate {
-                        // 发现新版本高亮状态
+                        // 当前安装渠道有可立即安装的更新
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.orange)
 
-                        Text("可升级至 v\(status.latestPakeVersion ?? "")")
+                        Text("可升级至 v\(status.channelLatestVersion ?? status.latestPakeVersion ?? "")")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.orange)
 
@@ -37,9 +37,19 @@ struct EnvironmentBadgeView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary)
 
-                        Text("已就绪")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                        if status.hasUpstreamUpdateOnly, let upstream = status.latestPakeVersion {
+                            Text("上游 v\(upstream)")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.blue.opacity(0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(.blue)
+                        } else {
+                            Text("已就绪")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
                     } else if status.isPakeAvailable {
                         // 部分依赖缺失
                         Circle()
@@ -81,7 +91,18 @@ struct EnvironmentBadgeView: View {
             )
         }
         .buttonStyle(.plain)
-        .help("点击打开 Pake CLI 环境诊断与版本升级管理")
+        .help(badgeHelpText)
+    }
+
+    private var badgeHelpText: String {
+        guard let status = status else {
+            return "点击打开 Pake CLI 环境诊断与版本升级管理"
+        }
+        if status.hasUpstreamUpdateOnly, let upstream = status.latestPakeVersion {
+            let channelVer = status.channelLatestVersion ?? status.pakeVersion ?? "未知"
+            return "上游渠道已发布 v\(upstream)，当前 \(status.installSource.rawValue) 渠道最新为 v\(channelVer)（不同包管理器渠道可能存在版本同步差异）。点击打开维护中心。"
+        }
+        return "点击打开 Pake CLI 环境诊断与版本升级管理"
     }
 
     private var badgeBackground: Color {

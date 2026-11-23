@@ -70,12 +70,14 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
 
 /// 导出任务备份套件数据契约
 public struct PakeTaskSuite: Codable {
+    public static let currentAppVersion = "1.3.20.1"
+
     public let suiteName: String
     public let appVersion: String
     public let exportedAt: Date
     public let apps: [PakeConfig]
 
-    public init(apps: [PakeConfig], suiteName: String = "PakeGUI Apps Suite", appVersion: String = "1.0.0") {
+    public init(apps: [PakeConfig], suiteName: String = "PakeGUI Apps Suite", appVersion: String = PakeTaskSuite.currentAppVersion) {
         self.suiteName = suiteName
         self.appVersion = appVersion
         self.exportedAt = Date()

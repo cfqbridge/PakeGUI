@@ -6,7 +6,70 @@ struct AdvancedOptionsView: View {
 
     var body: some View {
         Form {
-            Section("窗口与后台行为") {
+            Section("窗口与交互行为") {
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "关闭窗口时直接退出应用 (--hide-on-close false)",
+                        message: "macOS 下 Pake 应用默认点击左上角红叉仅隐藏窗口，进程仍保留在 Dock 后台。开启此项后，点击红叉关闭窗口将直接退出应用实例。"
+                    )
+                } label: {
+                    Toggle("关闭窗口时直接退出应用 (不驻留后台)", isOn: $config.exitOnClose)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "每次启动恢复初始打包网址 (--no-restore-last-url)",
+                        message: "Pake 默认记住上次关闭前浏览的子页面。开启后，每次重新启动应用都会打开初始配置的网址，同时完整保留 Cookie 与登录状态。"
+                    )
+                } label: {
+                    Toggle("每次启动恢复初始网址 (保留登录态)", isOn: $config.noRestoreLastUrl)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "启用 Cmd+F 页内查找栏 (--enable-find)",
+                        message: "开启内置网页查找 UI，支持使用 Cmd+F / Cmd+G 在页面内搜索高亮文本，适合文档、知识库、代码仓等阅读型站点。"
+                    )
+                } label: {
+                    Toggle("启用 Cmd+F 页内搜索查找栏", isOn: $config.enableFind)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "窗口始终置顶 (--always-on-top)",
+                        message: "将应用窗口保持在桌面最顶层不被其他窗口遮挡，适合 AI 助手、词典翻译、监控仪表盘或便签类小窗工具。"
+                    )
+                } label: {
+                    Toggle("窗口始终置顶 (悬浮顶层)", isOn: $config.alwaysOnTop)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "允许应用内开启多窗口 (--multi-window)",
+                        message: "支持在同一个应用实例内打开并管理多个独立窗口（例如使用 Cmd+N 或页面打开新窗口），共享同一进程会话。"
+                    )
+                } label: {
+                    Toggle("允许应用内开启多窗口 (--multi-window)", isOn: $config.multiWindow)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "允许应用多实例多开 (--multi-instance)",
+                        message: "允许同时启动并运行该应用的多个独立进程实例，互不干扰。"
+                    )
+                } label: {
+                    Toggle("允许应用多实例多开 (--multi-instance)", isOn: $config.multiInstance)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "强制所有链接在应用内打开 (--force-internal-navigation)",
+                        message: "Pake 默认会将跨域外链交给系统默认浏览器打开。开启此项后，点击任何外部链接都将保留在当前 Pake 应用窗口内直接跳转浏览。"
+                    )
+                } label: {
+                    Toggle("强制所有链接在应用内打开 (不跳出外部浏览器)", isOn: $config.forceInternalNavigation)
+                }
+
                 LabeledContent {
                     InfoPopoverButton(
                         title: "第三方账号登录弹窗 (SSO)",
@@ -19,10 +82,40 @@ struct AdvancedOptionsView: View {
                 LabeledContent {
                     InfoPopoverButton(
                         title: "顶部菜单栏常驻 (系统托盘)",
-                        message: "适合音乐、播客或即时通讯类网页应用；开启后关闭主窗口，应用仍保留在顶部菜单栏图标中后台运行。"
+                        message: "适合音乐、播客或即时通讯类网页应用；开启后可在 macOS 顶部状态栏显示快捷托盘图标。"
                     )
                 } label: {
                     Toggle("开启顶部菜单栏常驻 (系统托盘)", isOn: $config.showSystemTray)
+                }
+
+                LabeledContent("初始页面缩放比例") {
+                    HStack(spacing: 10) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(config.zoom) },
+                                set: { config.zoom = Int($0.rounded()) }
+                            ),
+                            in: 50...200,
+                            step: 5
+                        )
+                        .frame(maxWidth: 160)
+
+                        Text("\(config.zoom)%")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(config.zoom == 100 ? .secondary : Color.accentColor)
+                            .frame(width: 44, alignment: .trailing)
+
+                        HStack(spacing: 4) {
+                            ForEach([80, 90, 100, 110, 125], id: \.self) { preset in
+                                zoomPresetButton(preset)
+                            }
+                        }
+
+                        InfoPopoverButton(
+                            title: "初始页面缩放比例 (--zoom)",
+                            message: "设置网页启动时的默认缩放比例（范围 50% ~ 200%）。紧凑小窗可设为 85%~90% 容纳更多内容，高分屏阅读可设为 110%~125%。"
+                        )
+                    }
                 }
             }
 
@@ -97,6 +190,24 @@ struct AdvancedOptionsView: View {
                             .buttonStyle(.plain)
                         }
                     }
+                }
+
+                if let injectIssue = config.validateExternalInjectFile() {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(injectIssue.message)
+                                .font(.caption.bold())
+                                .foregroundStyle(.orange)
+                            Text(injectIssue.hint)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -195,5 +306,25 @@ struct AdvancedOptionsView: View {
         } else {
             config.customCss = snippet
         }
+    }
+
+    private func zoomPresetButton(_ value: Int) -> some View {
+        let isSelected = config.zoom == value
+        return Button {
+            config.zoom = value
+        } label: {
+            Text("\(value)%")
+                .font(.system(size: 10, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(isSelected ? Color.accentColor.opacity(0.16) : Color(NSColor.controlBackgroundColor))
+                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(isSelected ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.2), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }

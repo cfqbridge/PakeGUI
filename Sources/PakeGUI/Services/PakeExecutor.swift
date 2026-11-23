@@ -94,15 +94,36 @@ public final class PakeExecutor: ObservableObject {
             let hint = "可通过终端执行：/opt/homebrew/bin/npm install -g pake-cli"
             self.status = .failure(message: msg, hint: hint)
             log("[错误] \(msg)")
-            return .failure(NSError(domain: "PakeExecutor", code: 4, userInfo: [NSLocalizedDescriptionKey: msg]))
+            return .failure(makeError(code: 4, message: msg, hint: hint))
         }
 
         // 校验输入
         let trimmedUrl = config.url.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedUrl.isEmpty {
             let msg = "目标 URL 不能为空"
-            self.status = .failure(message: msg, hint: "请输入合法的网页 URL，例如 https://github.com")
-            return .failure(NSError(domain: "PakeExecutor", code: 2, userInfo: [NSLocalizedDescriptionKey: msg]))
+            let hint = "请输入合法的网页 URL，例如 https://github.com"
+            self.status = .failure(message: msg, hint: hint)
+            return .failure(makeError(code: 2, message: msg, hint: hint))
+        }
+
+        // 前置校验外部 --inject 文件（兼容 Pake V3.20+ 严格校验，避免触发构建中断或静默丢失配置）
+        if let injectIssue = config.validateExternalInjectFile() {
+            self.status = .failure(message: injectIssue.message, hint: injectIssue.hint)
+            log("[错误] ❌ \(injectIssue.message)")
+            log("[提示] 💡 \(injectIssue.hint)")
+            return .failure(makeError(code: 2, message: injectIssue.message, hint: injectIssue.hint))
+        }
+
+        // 若填写了内联 CSS，先验证临时文件可正常落盘
+        if let css = config.customCss?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
+            if config.prepareInlineCssFile() == nil {
+                let msg = "无法写入内联 CSS 临时注入文件"
+                let hint = "请检查系统临时目录写入权限或磁盘空间后重试。"
+                self.status = .failure(message: msg, hint: hint)
+                log("[错误] ❌ \(msg)")
+                log("[提示] 💡 \(hint)")
+                return .failure(makeError(code: 2, message: msg, hint: hint))
+            }
         }
 
         self.status = .running
@@ -303,7 +324,7 @@ public final class PakeExecutor: ObservableObject {
                 if config.verboseDebug {
                     log("[DEBUG] [错误详情代码] \(jsonResult.error?.code ?? "未知")")
                 }
-                return .failure(NSError(domain: "PakeExecutor", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: errMessage]))
+                return .failure(makeError(code: Int(exitCode), message: errMessage, hint: hint))
             }
         }
 
@@ -319,7 +340,7 @@ public final class PakeExecutor: ObservableObject {
             switch exitCode {
             case 2:
                 errorDesc = "参数错误 (INVALID_INPUT)"
-                hint = "请检查填写的网址、名称或尺寸是否正确"
+                hint = "请检查填写的网址、名称、注入文件或尺寸是否正确"
             case 3:
                 errorDesc = "构建失败 (BUILD_FAILED)"
                 hint = "网络超时或编译出错，请查看日志详情"
@@ -335,7 +356,15 @@ public final class PakeExecutor: ObservableObject {
             if let hint = hint {
                 log("  提示: \(hint)")
             }
-            return .failure(NSError(domain: "PakeExecutor", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: errorDesc]))
+            return .failure(makeError(code: Int(exitCode), message: errorDesc, hint: hint))
         }
+    }
+
+    private func makeError(code: Int, message: String, hint: String?) -> NSError {
+        var userInfo: [String: Any] = [NSLocalizedDescriptionKey: message]
+        if let hint = hint, !hint.isEmpty {
+            userInfo[NSLocalizedRecoverySuggestionErrorKey] = hint
+        }
+        return NSError(domain: "PakeExecutor", code: code, userInfo: userInfo)
     }
 }

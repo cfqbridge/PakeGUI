@@ -53,6 +53,39 @@ public enum UserAgentPreset: String, CaseIterable, Identifiable, Codable, Sendab
     }
 }
 
+public enum InjectValidationIssue: Equatable, Sendable {
+    case fileNotFound(path: String)
+    case isDirectory(path: String)
+    case unsupportedExtension(path: String)
+    case containsComma(path: String)
+
+    public var message: String {
+        switch self {
+        case .fileNotFound(let path):
+            return "外部注入文件不存在: \(path)"
+        case .isDirectory(let path):
+            return "外部注入路径不能是目录: \(path)"
+        case .unsupportedExtension(let path):
+            return "外部注入文件仅支持小写 .css 或 .js 格式: \(URL(fileURLWithPath: path).lastPathComponent)"
+        case .containsComma(let path):
+            return "外部注入文件路径不能包含英文逗号 (,): \(URL(fileURLWithPath: path).lastPathComponent)"
+        }
+    }
+
+    public var hint: String {
+        switch self {
+        case .fileNotFound:
+            return "请在「高级与注入」页重新选择有效的 .css / .js 文件，或点击清除该项（Pake V3.20+ 会在注入文件缺失时直接中止构建）。"
+        case .isDirectory:
+            return "请选择具体的 .css 或 .js 文件，而非文件夹。"
+        case .unsupportedExtension:
+            return "Pake CLI 严格校验文件后缀为小写的 .css 或 .js，请修改文件扩展名或重新选择。"
+        case .containsComma:
+            return "Pake CLI 会按英文逗号拆分 --inject 参数列表，请重命名文件或移至不含逗号的目录。"
+        }
+    }
+}
+
 public struct PakeConfig: Equatable, Sendable, Codable {
     public var url: String
     public var name: String
@@ -69,6 +102,14 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     // MARK: - 高级特性与网页注入
     public var showSystemTray: Bool
     public var newWindow: Bool
+    public var exitOnClose: Bool
+    public var noRestoreLastUrl: Bool
+    public var enableFind: Bool
+    public var alwaysOnTop: Bool
+    public var multiInstance: Bool
+    public var multiWindow: Bool
+    public var forceInternalNavigation: Bool
+    public var zoom: Int
     public var userAgent: String?
     public var injectFilePath: String?
     public var customCss: String?
@@ -96,6 +137,14 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     public var hasCustomAdvancedSettings: Bool {
         showSystemTray ||
         !newWindow ||
+        exitOnClose ||
+        noRestoreLastUrl ||
+        enableFind ||
+        alwaysOnTop ||
+        multiInstance ||
+        multiWindow ||
+        forceInternalNavigation ||
+        zoom != 100 ||
         (userAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         (injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         (customCss?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
@@ -115,6 +164,14 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         verboseDebug: Bool = true,
         showSystemTray: Bool = false,
         newWindow: Bool = true,
+        exitOnClose: Bool = false,
+        noRestoreLastUrl: Bool = false,
+        enableFind: Bool = false,
+        alwaysOnTop: Bool = false,
+        multiInstance: Bool = false,
+        multiWindow: Bool = false,
+        forceInternalNavigation: Bool = false,
+        zoom: Int = 100,
         userAgent: String? = nil,
         injectFilePath: String? = nil,
         customCss: String? = nil,
@@ -139,6 +196,14 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.verboseDebug = verboseDebug
         self.showSystemTray = showSystemTray
         self.newWindow = newWindow
+        self.exitOnClose = exitOnClose
+        self.noRestoreLastUrl = noRestoreLastUrl
+        self.enableFind = enableFind
+        self.alwaysOnTop = alwaysOnTop
+        self.multiInstance = multiInstance
+        self.multiWindow = multiWindow
+        self.forceInternalNavigation = forceInternalNavigation
+        self.zoom = min(max(zoom, 50), 200)
         self.userAgent = userAgent
         self.injectFilePath = injectFilePath
         self.customCss = customCss
@@ -169,6 +234,15 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.verboseDebug = try c.decodeIfPresent(Bool.self, forKey: .verboseDebug) ?? true
         self.showSystemTray = try c.decodeIfPresent(Bool.self, forKey: .showSystemTray) ?? false
         self.newWindow = try c.decodeIfPresent(Bool.self, forKey: .newWindow) ?? true
+        self.exitOnClose = try c.decodeIfPresent(Bool.self, forKey: .exitOnClose) ?? false
+        self.noRestoreLastUrl = try c.decodeIfPresent(Bool.self, forKey: .noRestoreLastUrl) ?? false
+        self.enableFind = try c.decodeIfPresent(Bool.self, forKey: .enableFind) ?? false
+        self.alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
+        self.multiInstance = try c.decodeIfPresent(Bool.self, forKey: .multiInstance) ?? false
+        self.multiWindow = try c.decodeIfPresent(Bool.self, forKey: .multiWindow) ?? false
+        self.forceInternalNavigation = try c.decodeIfPresent(Bool.self, forKey: .forceInternalNavigation) ?? false
+        let decodedZoom = try c.decodeIfPresent(Int.self, forKey: .zoom) ?? 100
+        self.zoom = min(max(decodedZoom, 50), 200)
         self.userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent)
         self.injectFilePath = try c.decodeIfPresent(String.self, forKey: .injectFilePath)
         self.customCss = try c.decodeIfPresent(String.self, forKey: .customCss)
@@ -247,27 +321,65 @@ public struct PakeConfig: Equatable, Sendable, Codable {
             args.append("--new-window")
         }
 
+        // 高级特性：关闭窗口时直接退出应用实例（默认 false，不传则保持 macOS 原生隐藏到后台行为）
+        if exitOnClose {
+            args.append("--hide-on-close")
+            args.append("false")
+        }
+
+        // 高级特性：每次启动恢复初始打包网址（保留 Cookie 与登录态）
+        if noRestoreLastUrl {
+            args.append("--no-restore-last-url")
+        }
+
+        // 高级特性：启用页内查找快捷键 (Cmd+F / Cmd+G)
+        if enableFind {
+            args.append("--enable-find")
+        }
+
+        // 高级特性：窗口始终置顶
+        if alwaysOnTop {
+            args.append("--always-on-top")
+        }
+
+        // 高级特性：允许应用多实例多开
+        if multiInstance {
+            args.append("--multi-instance")
+        }
+
+        // 高级特性：允许单应用内打开多窗口
+        if multiWindow {
+            args.append("--multi-window")
+        }
+
+        // 高级特性：强制所有链接在当前 Pake 窗口内打开（不唤醒外部默认浏览器）
+        if forceInternalNavigation {
+            args.append("--force-internal-navigation")
+        }
+
+        // 高级特性：初始页面缩放比例 (50~200%，默认 100% 不额外传参)
+        let clampedZoom = min(max(zoom, 50), 200)
+        if clampedZoom != 100 {
+            args.append("--zoom")
+            args.append(String(clampedZoom))
+        }
+
         // 高级特性：自定义 User-Agent
         if let ua = userAgent?.trimmingCharacters(in: .whitespacesAndNewlines), !ua.isEmpty {
             args.append("--user-agent")
             args.append(ua)
         }
 
-        // 高级特性：注入外部文件
+        // 高级特性：注入外部文件（仅在通过存在性、后缀与逗号校验时传入，防止 Pake V3.20+ 报错中止）
         if let file = injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines), !file.isEmpty {
-            if FileManager.default.fileExists(atPath: file) {
+            if validateExternalInjectFile() == nil {
                 args.append("--inject")
                 args.append(file)
             }
         }
 
-        // 高级特性：注入快速自定义内联 CSS 片段
-        if let css = customCss?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty {
-            let tempDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PakeGUI_Injections")
-            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-            let safeName = name.isEmpty ? "style" : name
-            let cssFile = tempDir.appendingPathComponent("\(safeName)_\(abs(css.hashValue)).css")
-            try? css.write(to: cssFile, atomically: true, encoding: .utf8)
+        // 高级特性：注入快速自定义内联 CSS 片段（安全清洗文件名，仅在落盘成功后追加参数）
+        if let cssFile = prepareInlineCssFile() {
             args.append("--inject")
             args.append(cssFile.path)
         }
@@ -280,5 +392,72 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         args.append("--json")
 
         return args
+    }
+
+    /// 校验外部注入文件是否满足 Pake CLI（含 V3.20+ 严格模式）的要求
+    public func validateExternalInjectFile() -> InjectValidationIssue? {
+        guard let file = injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines), !file.isEmpty else {
+            return nil
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: file, isDirectory: &isDir) else {
+            return .fileNotFound(path: file)
+        }
+        if isDir.boolValue {
+            return .isDirectory(path: file)
+        }
+        // Pake CLI 使用区分大小写的 endsWith('.css') || endsWith('.js')
+        guard file.hasSuffix(".css") || file.hasSuffix(".js") else {
+            return .unsupportedExtension(path: file)
+        }
+        // Pake CLI 会对 --inject 的值按英文逗号 split(',')
+        if file.contains(",") {
+            return .containsComma(path: file)
+        }
+        return nil
+    }
+
+    /// 生成安全合法的临时内联 CSS 文件并确认落盘存在
+    public func prepareInlineCssFile() -> URL? {
+        guard let css = customCss?.trimmingCharacters(in: .whitespacesAndNewlines), !css.isEmpty else {
+            return nil
+        }
+        let tempDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PakeGUI_Injections")
+        do {
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            let safeStem = Self.sanitizedTempFileStem(from: name)
+            let hashHex = Self.fnv1aHex(css)
+            let cssFile = tempDir.appendingPathComponent("\(safeStem)_\(hashHex).css")
+            try css.write(to: cssFile, atomically: true, encoding: .utf8)
+            guard FileManager.default.fileExists(atPath: cssFile.path) else {
+                return nil
+            }
+            return cssFile
+        } catch {
+            return nil
+        }
+    }
+
+    private static func sanitizedTempFileStem(from raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let scalars = raw.unicodeScalars.map { scalar -> Character in
+            (scalar.isASCII && allowed.contains(scalar)) ? Character(scalar) : "_"
+        }
+        let collapsed = String(scalars)
+            .replacingOccurrences(of: "_+", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        if collapsed.isEmpty {
+            return "style"
+        }
+        return String(collapsed.prefix(32))
+    }
+
+    private static func fnv1aHex(_ string: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return String(format: "%016llx", hash)
     }
 }

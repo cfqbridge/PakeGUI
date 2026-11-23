@@ -11,7 +11,13 @@ public struct EnvironmentStatus: Equatable, Sendable {
     public let isPakeAvailable: Bool
     public let pakePath: String?
     public let pakeVersion: String?
+    /// 上游综合最新版本（兼容旧字段，优先取各渠道中的最高版本）
     public let latestPakeVersion: String?
+    /// npm 官方/镜像渠道最新版本
+    public let latestNpmVersion: String?
+    /// Homebrew 官方仓库 (homebrew-core) 最新稳定版本
+    public let latestBrewVersion: String?
+    /// 当前安装渠道是否存在可立即安装的更新
     public let hasUpdate: Bool
     public let installSource: PakeInstallSource
 
@@ -30,6 +36,34 @@ public struct EnvironmentStatus: Equatable, Sendable {
 
     public var isFullyReady: Bool {
         isPakeAvailable && isNodeAvailable && isRustAvailable
+    }
+
+    /// 当前安装源对应的目标最新版本
+    public var channelLatestVersion: String? {
+        switch installSource {
+        case .homebrew:
+            return latestBrewVersion ?? latestNpmVersion
+        case .npm, .manual, .missing:
+            return latestNpmVersion ?? latestBrewVersion
+        }
+    }
+
+    /// 上游其他渠道已有更新版本，但当前安装渠道尚未同步（例如 npm 已发版、Homebrew 还在打包同步中）
+    public var hasUpstreamUpdateOnly: Bool {
+        guard !hasUpdate,
+              let local = pakeVersion,
+              let upstream = latestPakeVersion else {
+            return false
+        }
+        return PakeEnvironment.isVersion(local, olderThan: upstream)
+    }
+
+    /// 不同分发渠道的版本是否存在差异
+    public var hasChannelVersionMismatch: Bool {
+        guard let npmVer = latestNpmVersion, let brewVer = latestBrewVersion else {
+            return false
+        }
+        return npmVer != brewVer
     }
 }
 
@@ -110,6 +144,42 @@ public enum PakeEnvironment {
         return nil
     }
 
+    /// 异步获取 Homebrew 官方仓库 (homebrew-core) 的最新稳定版本号
+    public static func fetchLatestBrewVersion() async -> String? {
+        guard let url = URL(string: "https://formulae.brew.sh/api/formula/pake.json") else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3.5
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let httpRes = response as? HTTPURLResponse, httpRes.statusCode == 200 {
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let versions = json["versions"] as? [String: Any],
+                   let stable = versions["stable"] as? String {
+                    let trimmed = stable.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
+    private static func newerVersion(_ v1: String?, _ v2: String?) -> String? {
+        switch (v1, v2) {
+        case let (a?, b?):
+            return isVersion(a, olderThan: b) ? b : a
+        case let (a?, nil):
+            return a
+        case let (nil, b?):
+            return b
+        case (nil, nil):
+            return nil
+        }
+    }
+
     /// 检测当前系统的 Pake CLI 及其工具链环境
     public static func detect(checkOnlineUpdate: Bool = true) async -> EnvironmentStatus {
         let pakePath = findExecutable("pake")
@@ -159,12 +229,28 @@ public enum PakeEnvironment {
             }
         }
 
+        var latestNpmVersion: String? = nil
+        var latestBrewVersion: String? = nil
         var latestVersion: String? = nil
         var hasUpdate = false
         if checkOnlineUpdate {
-            latestVersion = await fetchLatestPakeVersion()
-            if let local = pakeVersion, let latest = latestVersion {
-                hasUpdate = isVersion(local, olderThan: latest)
+            async let npmTask = fetchLatestPakeVersion()
+            async let brewTask = fetchLatestBrewVersion()
+            latestNpmVersion = await npmTask
+            latestBrewVersion = await brewTask
+            latestVersion = newerVersion(latestNpmVersion, latestBrewVersion)
+
+            let targetChannelLatest: String? = {
+                switch installSource {
+                case .homebrew:
+                    return latestBrewVersion ?? latestNpmVersion
+                case .npm, .manual, .missing:
+                    return latestNpmVersion ?? latestBrewVersion
+                }
+            }()
+
+            if let local = pakeVersion, let targetLatest = targetChannelLatest {
+                hasUpdate = isVersion(local, olderThan: targetLatest)
             }
         }
 
@@ -173,6 +259,8 @@ public enum PakeEnvironment {
             pakePath: pakePath,
             pakeVersion: pakeVersion,
             latestPakeVersion: latestVersion,
+            latestNpmVersion: latestNpmVersion,
+            latestBrewVersion: latestBrewVersion,
             hasUpdate: hasUpdate,
             installSource: installSource,
             isNodeAvailable: isNodeAvailable,

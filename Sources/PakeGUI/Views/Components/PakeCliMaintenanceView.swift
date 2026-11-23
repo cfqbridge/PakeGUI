@@ -183,17 +183,17 @@ struct PakeCliMaintenanceView: View {
 
                 if let env = vm.envStatus {
                     if env.hasUpdate {
-                        // 有新版本可用
+                        // 当前安装渠道有可立即安装的更新
                         HStack(spacing: 12) {
                             Image(systemName: "sparkles")
                                 .font(.title2)
                                 .foregroundStyle(.orange)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("发现 Pake CLI 官方新版本：v\(env.latestPakeVersion ?? "")")
+                                Text("发现 Pake CLI 新版本：v\(env.channelLatestVersion ?? env.latestPakeVersion ?? "")")
                                     .font(.headline)
                                     .foregroundStyle(.orange)
-                                Text("当前本地版本为 v\(env.pakeVersion ?? "未知")，建议更新以获取最新特性与 Webview 修复。")
+                                Text("当前本地版本为 v\(env.pakeVersion ?? "未知")（\(env.installSource.rawValue)），建议更新以获取最新特性与 Webview 修复。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -201,6 +201,26 @@ struct PakeCliMaintenanceView: View {
                         }
                         .padding(10)
                         .background(Color.orange.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else if env.hasUpstreamUpdateOnly {
+                        // 上游其他渠道已有新版，当前安装渠道尚未同步
+                        HStack(spacing: 12) {
+                            Image(systemName: "clock.arrow.2.circlepath")
+                                .font(.title2)
+                                .foregroundStyle(.blue)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("上游已发布 v\(env.latestPakeVersion ?? "")，当前 \(env.installSource.rawValue) 渠道尚未同步")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.blue)
+                                Text("当前 \(env.installSource.rawValue) 渠道最新为 v\(env.channelLatestVersion ?? env.pakeVersion ?? "未知")。不同包管理器渠道可能存在数小时版本差异，可稍后重试或按需切换升级通道。")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(Color.blue.opacity(0.08))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     } else if env.isPakeAvailable {
                         // 已是最新
@@ -246,8 +266,27 @@ struct PakeCliMaintenanceView: View {
 
                     // 升级方法选择
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("包管理器维护通道:")
-                            .font(.caption.bold())
+                        HStack(spacing: 6) {
+                            Text("包管理器维护通道:")
+                                .font(.caption.bold())
+
+                            Spacer()
+
+                            if env.latestBrewVersion != nil || env.latestNpmVersion != nil {
+                                HStack(spacing: 8) {
+                                    if let brewVer = env.latestBrewVersion {
+                                        Text("Homebrew: v\(brewVer)")
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(env.hasChannelVersionMismatch ? .orange : .secondary)
+                                    }
+                                    if let npmVer = env.latestNpmVersion {
+                                        Text("npm: v\(npmVer)")
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
 
                         Picker("", selection: $vm.selectedUpgradeMethod) {
                             ForEach(PakeCliManager.UpgradeMethod.allCases) { method in
@@ -256,6 +295,17 @@ struct PakeCliMaintenanceView: View {
                         }
                         .pickerStyle(.radioGroup)
                         .labelsHidden()
+
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 1)
+                            Text("不同分发渠道（Homebrew 与 npm / pnpm）的版本同步进度可能存在数小时差异；如某渠道暂未同步新版，可稍后再试或切换通道。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 2)
 
                         if vm.selectedUpgradeMethod == .homebrew || vm.selectedUpgradeMethod == .homebrewReinstall {
                             HStack(spacing: 6) {
@@ -274,6 +324,14 @@ struct PakeCliMaintenanceView: View {
                     .padding(.top, 4)
 
                     // 操作执行按钮
+                    let selectedTargetVersion = targetVersion(for: vm.selectedUpgradeMethod, env: env)
+                    let selectedHasUpgrade: Bool = {
+                        guard let local = env.pakeVersion, let target = selectedTargetVersion else {
+                            return env.hasUpdate
+                        }
+                        return PakeEnvironment.isVersion(local, olderThan: target)
+                    }()
+
                     HStack(spacing: 12) {
                         if vm.cliManager.isRunning {
                             Button(role: .destructive) {
@@ -286,18 +344,24 @@ struct PakeCliMaintenanceView: View {
                                 vm.executeCliUpgrade()
                             } label: {
                                 Label(
-                                    env.hasUpdate ? "立即一键升级至 v\(env.latestPakeVersion ?? "")" : "开始执行环境维护/重装",
+                                    selectedHasUpgrade && selectedTargetVersion != nil
+                                        ? "立即一键升级至 v\(selectedTargetVersion!)"
+                                        : "开始执行环境维护/重装",
                                     systemImage: "arrow.up.circle.fill"
                                 )
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(env.hasUpdate ? Color.orange : Color.accentColor)
+                            .tint(selectedHasUpgrade ? Color.orange : Color.accentColor)
                         }
 
                         if let success = vm.cliManager.successMessage {
                             Label(success, systemImage: "checkmark.circle.fill")
                                 .font(.caption.bold())
                                 .foregroundStyle(.green)
+                        } else if let notice = vm.cliManager.noticeMessage {
+                            Label(notice, systemImage: "info.circle.fill")
+                                .font(.caption.bold())
+                                .foregroundStyle(.orange)
                         } else if let error = vm.cliManager.errorMessage {
                             Label(error, systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption.bold())
@@ -376,6 +440,15 @@ struct PakeCliMaintenanceView: View {
                 }
             }
             .padding(10)
+        }
+    }
+
+    private func targetVersion(for method: PakeCliManager.UpgradeMethod, env: EnvironmentStatus) -> String? {
+        switch method {
+        case .homebrew, .homebrewReinstall:
+            return env.latestBrewVersion
+        case .npm, .pnpm:
+            return env.latestNpmVersion
         }
     }
 
