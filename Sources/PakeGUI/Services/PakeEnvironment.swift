@@ -38,6 +38,35 @@ public struct EnvironmentStatus: Equatable, Sendable {
         isPakeAvailable && isNodeAvailable && isRustAvailable
     }
 
+    /// 根据当前 Pake CLI 版本推导所需的最低 Node.js 版本（Pake 3.21+ 要求 Node >= 22.12.0，旧版要求 >= 20.9.0）
+    public var requiredNodeVersion: String {
+        if let pakeVer = pakeVersion, !pakeVer.isEmpty,
+           PakeEnvironment.isVersion(pakeVer, olderThan: "3.21.0") {
+            return PakeEnvironment.minimumNodeVersionLegacy
+        }
+        return PakeEnvironment.minimumNodeVersionForPake321
+    }
+
+    /// 本地 Node.js 版本是否满足当前 Pake CLI 的最低要求
+    public var isNodeVersionCompatible: Bool {
+        guard isNodeAvailable else { return false }
+        guard let nodeVer = nodeVersion, !nodeVer.isEmpty else { return true }
+        return !PakeEnvironment.isVersion(nodeVer, olderThan: requiredNodeVersion)
+    }
+
+    /// Node.js 已安装但版本低于当前 Pake CLI 最低要求（触发黄灯提醒）
+    public var hasNodeVersionWarning: Bool {
+        isNodeAvailable && !isNodeVersionCompatible
+    }
+
+    /// Node.js 版本过低时的提醒文案
+    public var nodeWarningMessage: String? {
+        guard hasNodeVersionWarning else { return nil }
+        let current = nodeVersion ?? "未知"
+        let pakeLabel = pakeVersion.map { "v\($0)" } ?? "3.21+"
+        return "当前 Node.js (\(current)) 低于 Pake \(pakeLabel) 要求的 v\(requiredNodeVersion)+，使用 npm/pnpm 渠道打包可能报错，建议升级 Node.js。"
+    }
+
     /// 当前安装源对应的目标最新版本
     public var channelLatestVersion: String? {
         switch installSource {
@@ -68,6 +97,9 @@ public struct EnvironmentStatus: Equatable, Sendable {
 }
 
 public enum PakeEnvironment {
+    public static let minimumNodeVersionForPake321 = "22.12.0"
+    public static let minimumNodeVersionLegacy = "20.9.0"
+
     private static let searchPaths = [
         "/opt/homebrew/bin",
         "/usr/local/bin",

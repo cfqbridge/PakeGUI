@@ -37,7 +37,9 @@ public final class PakeCliManager: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         let timestamp = formatter.string(from: Date())
-        consoleLogs.append("[\(timestamp)] \(message)")
+        let formatted = "[\(timestamp)] \(message)"
+        consoleLogs.append(formatted)
+        PakeLogStore.shared.append(formatted, channel: .cli)
     }
 
     /// 执行指定的 CLI 维护动作
@@ -51,6 +53,8 @@ public final class PakeCliManager: ObservableObject {
         self.successMessage = nil
         self.noticeMessage = nil
         self.errorMessage = nil
+
+        PakeLogStore.shared.appendSessionHeader(title: "CLI 维护: \(method.shortLabel)", channel: .cli)
 
         let executableName: String
         let arguments: [String]

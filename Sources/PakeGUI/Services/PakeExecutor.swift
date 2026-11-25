@@ -82,11 +82,11 @@ public final class PakeExecutor: ObservableObject {
             log("[DEBUG] 时间戳: \(Self.timeFormatter.string(from: Date()))")
         }
 
-        // 环境检测
-        let envStatus = await PakeEnvironment.detect()
+        // 环境检测（构建前无需联网检查更新，避免网络波动拖慢启动）
+        let envStatus = await PakeEnvironment.detect(checkOnlineUpdate: false)
         if config.verboseDebug {
             log("[DEBUG] [环境检查] Pake路径: \(envStatus.pakePath ?? "未找到") | 版本: \(envStatus.pakeVersion ?? "未知")")
-            log("[DEBUG] [环境检查] Node就绪: \(envStatus.isNodeAvailable) | Rust/Cargo就绪: \(envStatus.isRustAvailable)")
+            log("[DEBUG] [环境检查] Node就绪: \(envStatus.isNodeAvailable) (\(envStatus.nodeVersion ?? "未知")) | Rust/Cargo就绪: \(envStatus.isRustAvailable) (\(envStatus.rustVersion ?? "未知"))")
         }
 
         guard let pakeExecutable = envStatus.pakePath else {
@@ -136,6 +136,10 @@ public final class PakeExecutor: ObservableObject {
         log("[PakeGUI] 启动打包任务: \(pakeExecutable) " + args.joined(separator: " "))
         log("[PakeGUI] 目标应用版本: v\(effectiveVersion) (Pake引擎: \(envStatus.pakeVersion ?? "未知"))")
         log("[PakeGUI] 目标产物目录: \(config.outputDir.path)")
+
+        if let nodeWarning = envStatus.nodeWarningMessage {
+            log("[警告] ⚠️ \(nodeWarning)")
+        }
 
         if let icon = config.iconPath?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty {
             if !FileManager.default.fileExists(atPath: icon) {

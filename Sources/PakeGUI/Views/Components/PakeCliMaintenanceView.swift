@@ -92,20 +92,33 @@ struct PakeCliMaintenanceView: View {
                 }
 
                 if let env = vm.envStatus {
+                    let nodeHealth: ComponentHealthState = {
+                        if !env.isNodeAvailable { return .error }
+                        if env.hasNodeVersionWarning { return .warning }
+                        return .healthy
+                    }()
+                    let nodeStatusText: String = {
+                        if !env.isNodeAvailable { return "未检测到 Node" }
+                        if env.hasNodeVersionWarning {
+                            return "\(env.nodeVersion ?? "版本偏低") (需 ≥ v\(env.requiredNodeVersion))"
+                        }
+                        return env.nodeVersion ?? "已安装"
+                    }()
+
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         componentTile(
                             name: "Pake CLI 引擎",
                             statusText: env.isPakeAvailable ? "v\(env.pakeVersion ?? "未知") (\(env.installSource.rawValue))" : "未安装",
                             path: env.pakePath ?? "未找到可执行路径",
-                            isHealthy: env.isPakeAvailable,
+                            health: env.isPakeAvailable ? .healthy : .error,
                             icon: "shippingbox.fill"
                         )
 
                         componentTile(
                             name: "Node.js 运行时",
-                            statusText: env.isNodeAvailable ? "\(env.nodeVersion ?? "已安装")" : "未检测到 Node",
+                            statusText: nodeStatusText,
                             path: env.nodePath ?? "/opt/homebrew/bin/node",
-                            isHealthy: env.isNodeAvailable,
+                            health: nodeHealth,
                             icon: "leaf.fill"
                         )
 
@@ -113,7 +126,7 @@ struct PakeCliMaintenanceView: View {
                             name: "Rust / Cargo 编译链",
                             statusText: env.isRustAvailable ? "Cargo \(env.rustVersion ?? "就绪")" : "缺失 Rust 环境",
                             path: env.rustPath ?? "~/.cargo/bin/cargo",
-                            isHealthy: env.isRustAvailable,
+                            health: env.isRustAvailable ? .healthy : .error,
                             icon: "gearshape.2.fill"
                         )
 
@@ -121,8 +134,28 @@ struct PakeCliMaintenanceView: View {
                             name: "Homebrew 包管理器",
                             statusText: env.isBrewAvailable ? "已就绪" : "未检测到 Brew",
                             path: env.brewPath ?? "/opt/homebrew/bin/brew",
-                            isHealthy: env.isBrewAvailable,
+                            health: env.isBrewAvailable ? .healthy : .error,
                             icon: "mug.fill"
+                        )
+                    }
+
+                    if let nodeWarning = env.nodeWarningMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .padding(.top, 1)
+                            Text(nodeWarning)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color.orange.opacity(0.3), lineWidth: 1)
                         )
                     }
                 } else {
@@ -140,11 +173,41 @@ struct PakeCliMaintenanceView: View {
         }
     }
 
-    private func componentTile(name: String, statusText: String, path: String, isHealthy: Bool, icon: String) -> some View {
+    private enum ComponentHealthState {
+        case healthy
+        case warning
+        case error
+
+        var dotColor: Color {
+            switch self {
+            case .healthy: return .green
+            case .warning: return .yellow
+            case .error: return .red
+            }
+        }
+
+        var iconColor: Color {
+            switch self {
+            case .healthy: return .accentColor
+            case .warning: return .orange
+            case .error: return .red
+            }
+        }
+
+        var statusTextColor: Color {
+            switch self {
+            case .healthy: return .primary
+            case .warning: return .orange
+            case .error: return .red
+            }
+        }
+    }
+
+    private func componentTile(name: String, statusText: String, path: String, health: ComponentHealthState, icon: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
                 .font(.title3)
-                .foregroundStyle(isHealthy ? Color.accentColor : Color.red)
+                .foregroundStyle(health.iconColor)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -152,13 +215,17 @@ struct PakeCliMaintenanceView: View {
                     Text(name)
                         .font(.caption.bold())
                     Circle()
-                        .fill(isHealthy ? Color.green : Color.red)
+                        .fill(health.dotColor)
+                        .overlay(
+                            Circle()
+                                .stroke(health == .warning ? Color.orange.opacity(0.65) : Color.clear, lineWidth: 1)
+                        )
                         .frame(width: 6, height: 6)
                 }
 
                 Text(statusText)
                     .font(.caption)
-                    .foregroundStyle(isHealthy ? Color.primary : Color.red)
+                    .foregroundStyle(health.statusTextColor)
 
                 Text(path)
                     .font(.system(size: 9, design: .monospaced))
@@ -399,6 +466,15 @@ struct PakeCliMaintenanceView: View {
                     }
 
                     Spacer()
+
+                    Button {
+                        PakeLogStore.shared.revealLogsInFinder(preferredChannel: .cli)
+                    } label: {
+                        Label("日志目录", systemImage: "folder")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.link)
+                    .help("在访达中打开 ~/Library/Logs/PakeGUI/")
 
                     Button("清空控制台") {
                         vm.cliManager.consoleLogs.removeAll()

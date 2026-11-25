@@ -17,7 +17,7 @@ public final class PakeBatchExecutor: ObservableObject {
     public init() {
         // 绑定单任务执行器的日志与构建阶段回调
         singleExecutor.onLogLine = { [weak self] line in
-            self?.batchLogs.append(line)
+            self?.appendLog(line)
         }
         singleExecutor.onStageChange = { [weak self] stage, detail in
             self?.currentBuildStage = stage
@@ -98,6 +98,7 @@ public final class PakeBatchExecutor: ObservableObject {
         isCancellationRequested = false
         currentRunningTaskId = id
         let taskTitle = tasks[index].displayTitle
+        PakeLogStore.shared.appendSessionHeader(title: "单项打包: \(taskTitle)", channel: .build)
         appendLog("\n[PakeGUI] 🚀 开始打包单项应用: \(taskTitle)")
 
         await runAndFinalizeTask(id: id, taskTitle: taskTitle, logPrefix: "[PakeGUI]")
@@ -113,6 +114,10 @@ public final class PakeBatchExecutor: ObservableObject {
         isBatchRunning = true
         isCancellationRequested = false
 
+        PakeLogStore.shared.appendSessionHeader(
+            title: "批量打包 (\(forceRebuildAll ? "全部重构" : "未完成项"), 共 \(tasks.count) 项)",
+            channel: .build
+        )
         appendLog("\n[PakeQueue] ========================================")
         appendLog("[PakeQueue] 🚀 批量任务启动 (强制全部重构: \(forceRebuildAll)), 总任务数: \(tasks.count)")
 
@@ -316,5 +321,6 @@ public final class PakeBatchExecutor: ObservableObject {
 
     private func appendLog(_ msg: String) {
         batchLogs.append(msg)
+        PakeLogStore.shared.append(msg, channel: .build)
     }
 }

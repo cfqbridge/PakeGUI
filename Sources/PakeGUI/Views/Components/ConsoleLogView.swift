@@ -36,22 +36,42 @@ struct ConsoleLogView: View {
 
                 Spacer()
 
-                if isExpanded && !logs.isEmpty {
+                HStack(spacing: 10) {
                     Button {
-                        copyLogsToClipboard()
+                        PakeLogStore.shared.revealLogsInFinder(preferredChannel: .build)
                     } label: {
-                        Label("复制", systemImage: "doc.on.doc")
+                        Label("日志目录", systemImage: "folder")
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
+                    .help("构建日志已自动保存至 ~/Library/Logs/PakeGUI/，点击在访达中查看")
 
-                    Button {
-                        onClear()
-                    } label: {
-                        Label("清空", systemImage: "trash")
-                            .font(.caption)
+                    if isExpanded && !logs.isEmpty {
+                        Button {
+                            PakeLogStore.shared.exportLogs(logs)
+                        } label: {
+                            Label("导出", systemImage: "square.and.arrow.up")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("将当前控制台日志另存为 .log 文件")
+
+                        Button {
+                            copyLogsToClipboard()
+                        } label: {
+                            Label("复制", systemImage: "doc.on.doc")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+
+                        Button {
+                            onClear()
+                        } label: {
+                            Label("清空", systemImage: "trash")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
                     }
-                    .buttonStyle(.borderless)
                 }
             }
             .padding(.horizontal, 14)
