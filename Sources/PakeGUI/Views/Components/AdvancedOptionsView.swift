@@ -72,6 +72,15 @@ struct AdvancedOptionsView: View {
 
                 LabeledContent {
                     InfoPopoverButton(
+                        title: "标题栏显示原生前进/后退按钮 (--navigation-buttons)",
+                        message: "Pake V3.22+ macOS 专属特性：在应用窗口标题栏左侧显示原生的后退与前进导航按钮，适合文档、知识库、社区论坛等需要频繁翻页的网页应用（建议配合标准标题栏使用）。"
+                    )
+                } label: {
+                    Toggle("标题栏显示原生前进/后退按钮 (--navigation-buttons)", isOn: $config.navigationButtons)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
                         title: "第三方账号登录弹窗 (SSO)",
                         message: "推荐保持开启：允许 Google / GitHub / 飞书等第三方授权页面在新窗口正常弹出，避免登录流程被拦截。"
                     )

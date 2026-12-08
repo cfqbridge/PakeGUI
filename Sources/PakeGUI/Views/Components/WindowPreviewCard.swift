@@ -8,6 +8,7 @@ struct WindowPreviewCard: View {
     let height: Int
     let hideTitleBar: Bool
     let darkMode: Bool
+    var navigationButtons: Bool = false
 
     private var safeWidth: Double { Double(max(240, min(width, 3840))) }
     private var safeHeight: Double { Double(max(240, min(height, 2400))) }
@@ -94,6 +95,15 @@ struct WindowPreviewCard: View {
                         barBg
                         HStack(spacing: 3) {
                             trafficLights
+                            if navigationButtons {
+                                HStack(spacing: 1.5) {
+                                    Image(systemName: "chevron.left")
+                                    Image(systemName: "chevron.right")
+                                }
+                                .font(.system(size: 5.5, weight: .semibold))
+                                .foregroundStyle(darkMode ? Color.white.opacity(0.6) : Color.black.opacity(0.5))
+                                .padding(.leading, 2)
+                            }
                             Spacer()
                         }
                         .padding(.horizontal, 6)
@@ -102,7 +112,7 @@ struct WindowPreviewCard: View {
                             .font(.system(size: 7.5, weight: .medium))
                             .foregroundStyle(darkMode ? Color.white.opacity(0.75) : Color.black.opacity(0.65))
                             .lineLimit(1)
-                            .padding(.horizontal, 26)
+                            .padding(.horizontal, navigationButtons ? 38 : 26)
                     }
                     .frame(height: 15)
 

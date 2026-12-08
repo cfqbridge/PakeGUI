@@ -109,6 +109,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     public var multiInstance: Bool
     public var multiWindow: Bool
     public var forceInternalNavigation: Bool
+    public var navigationButtons: Bool
     public var zoom: Int
     public var userAgent: String?
     public var injectFilePath: String?
@@ -144,6 +145,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         multiInstance ||
         multiWindow ||
         forceInternalNavigation ||
+        navigationButtons ||
         zoom != 100 ||
         (userAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         (injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
@@ -171,6 +173,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         multiInstance: Bool = false,
         multiWindow: Bool = false,
         forceInternalNavigation: Bool = false,
+        navigationButtons: Bool = false,
         zoom: Int = 100,
         userAgent: String? = nil,
         injectFilePath: String? = nil,
@@ -203,6 +206,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.multiInstance = multiInstance
         self.multiWindow = multiWindow
         self.forceInternalNavigation = forceInternalNavigation
+        self.navigationButtons = navigationButtons
         self.zoom = min(max(zoom, 50), 200)
         self.userAgent = userAgent
         self.injectFilePath = injectFilePath
@@ -241,6 +245,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.multiInstance = try c.decodeIfPresent(Bool.self, forKey: .multiInstance) ?? false
         self.multiWindow = try c.decodeIfPresent(Bool.self, forKey: .multiWindow) ?? false
         self.forceInternalNavigation = try c.decodeIfPresent(Bool.self, forKey: .forceInternalNavigation) ?? false
+        self.navigationButtons = try c.decodeIfPresent(Bool.self, forKey: .navigationButtons) ?? false
         let decodedZoom = try c.decodeIfPresent(Int.self, forKey: .zoom) ?? 100
         self.zoom = min(max(decodedZoom, 50), 200)
         self.userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent)
@@ -355,6 +360,11 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         // 高级特性：强制所有链接在当前 Pake 窗口内打开（不唤醒外部默认浏览器）
         if forceInternalNavigation {
             args.append("--force-internal-navigation")
+        }
+
+        // 高级特性：在 macOS 标题栏显示原生前进/后退导航按钮（Pake V3.22+）
+        if navigationButtons {
+            args.append("--navigation-buttons")
         }
 
         // 高级特性：初始页面缩放比例 (50~200%，默认 100% 不额外传参)

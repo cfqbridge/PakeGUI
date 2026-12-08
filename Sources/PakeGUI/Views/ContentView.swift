@@ -557,7 +557,8 @@ struct ContentView: View {
                         width: vm.batchExecutor.tasks[index].config.width ?? 1200,
                         height: vm.batchExecutor.tasks[index].config.height ?? 780,
                         hideTitleBar: vm.batchExecutor.tasks[index].config.hideTitleBar,
-                        darkMode: vm.batchExecutor.tasks[index].config.darkMode
+                        darkMode: vm.batchExecutor.tasks[index].config.darkMode,
+                        navigationButtons: vm.batchExecutor.tasks[index].config.navigationButtons
                     )
                 }
                 .padding(.vertical, 4)
