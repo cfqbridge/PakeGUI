@@ -1,0 +1,83 @@
+name: Build and Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.3.22.2). Leave empty to use current ref / build-app.sh version.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos-arm64:
+    name: Build PakeGUI (macOS arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VERSION=$(grep -E '^VERSION=' scripts/build-app.sh | head -n1 | cut -d'"' -f2)
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Inspect build environment
+        run: |
+          uname -a
+          sw_vers
+          swift --version
+
+      - name: Build and sign PakeGUI.app
+        run: |
+          chmod +x scripts/build-app.sh
+          ./scripts/build-app.sh release
+          codesign --verify --deep --strict dist/PakeGUI.app
+
+      - name: Package .zip archive and checksum
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ZIP_NAME="PakeGUI-${RELEASE_TAG}-macos-arm64.zip"
+          ZIP_PATH="dist/${ZIP_NAME}"
+          ditto -c -k --keepParent dist/PakeGUI.app "${ZIP_PATH}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+          ls -lh dist/
+          cat "dist/${ZIP_NAME}.sha256"
+          echo "zip_path=${ZIP_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${ZIP_PATH}.sha256" >> "$GITHUB_OUTPUT"
+        id: pkg
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_PATH: ${{ steps.pkg.outputs.zip_path }}
+          SHA_PATH: ${{ steps.pkg.outputs.sha_path }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists, uploading/updating assets..."
+            gh release upload "${RELEASE_TAG}" "${ZIP_PATH}" "${SHA_PATH}" --clobber
+          else
+            echo "Creating new GitHub Release ${RELEASE_TAG}..."
+            gh release create "${RELEASE_TAG}" "${ZIP_PATH}" "${SHA_PATH}" \
+              --title "PakeGUI ${RELEASE_TAG}" \
+              --generate-notes
+          fi

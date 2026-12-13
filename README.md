@@ -1,6 +1,11 @@
 # PakeGUI
 
-基于 [tw93/Pake](https://github.com/tw93/Pake) CLI 的原生 macOS 图形化打包工作台，使用 SwiftUI 与 Swift Package Manager (SPM) 构建，轻量、开箱即用。
+基于 [tw93/Pake](https://github.com/tw93/Pake) CLI 的非官方原生 macOS 图形化打包工作台，使用 SwiftUI 与 Swift Package Manager (SPM) 构建，轻量、开箱即用。
+
+> [!IMPORTANT]
+> **优先推荐体验官方版本 — [Pake App (https://pake.run/)](https://pake.run/)**
+>
+> Pake 官方已推出正式图形化客户端 **[Pake App](https://pake.run/)**，拥有更丰富的高级特性（如免装 Node.js / Rust 环境、内置应用商店与广告拦截、应用更新等），价格也非常亲民。相比本仓库由个人维护的非官方公测版，官方版本在功能完整度与长期稳定性上更有保障，**强烈推荐大家优先尝试 [https://pake.run/](https://pake.run/)**。
 
 ---
 
@@ -67,7 +72,18 @@ PakeGUI 采用四段式语义化版本号：**`<功能性版本>.<目标兼容 P
 
 ---
 
-## 构建与运行
+## 下载与运行
+
+### 方式一：直接下载预编译包（推荐）
+
+前往本仓库的 [Releases](../../releases) 页面，下载最新版本的 `PakeGUI-v*-macos-arm64.zip`，解压后将 `PakeGUI.app` 拖入 `/Applications` 即可使用。
+
+> **首次打开提示**：由于预编译包使用 Ad-Hoc 自签名，若 macOS 提示“无法验证开发者”或“已损坏”，可在终端执行以下命令移除隔离属性后重新打开：
+> ```bash
+> xattr -cr /Applications/PakeGUI.app
+> ```
+
+### 方式二：从源码构建
 
 在项目根目录执行构建脚本生成独立 `.app` 应用包：
 
