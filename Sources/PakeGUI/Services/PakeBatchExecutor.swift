@@ -169,7 +169,17 @@ public final class PakeBatchExecutor: ObservableObject {
         tasks[startIndex].zipArchivePath = nil
         tasks[startIndex].status = .running(startedAt: startTime)
 
-        let result = await singleExecutor.run(config: config)
+        // 若 Pake 基础构建产物是中间 .app，则在临时暂存目录编译，避免在用户分发目录留下多余 .app
+        let stagingDir: URL? = config.usesStagingWorkingDirectory
+            ? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PakeGUI_Staging_\(UUID().uuidString)")
+            : nil
+        defer {
+            if let stagingDir, FileManager.default.fileExists(atPath: stagingDir.path) {
+                try? FileManager.default.removeItem(at: stagingDir)
+            }
+        }
+
+        let result = await singleExecutor.run(config: config, workingDirectory: stagingDir)
         let duration = Date().timeIntervalSince(startTime)
 
         guard let currentIndex = tasks.firstIndex(where: { $0.id == id }) else { return }
@@ -180,17 +190,29 @@ public final class PakeBatchExecutor: ObservableObject {
                 appendLog("\(logPrefix) ⏹ 任务 [\(taskTitle)] 已由用户中止。")
                 return
             }
-            if config.needsCustomDmg || config.autoInstall || config.generateZipArchive {
+            if config.needsPostProcessing {
                 currentBuildStage = .postProcessing
-                currentStageDetail = config.needsCustomDmg ? "正在渲染定制 DMG 与执行部署..." : "正在执行部署与归档..."
+                currentStageDetail = config.needsCustomDmg ? "正在渲染定制 DMG 与执行部署..." : "正在部署应用与打包归档..."
             }
             let post = await PakePostProcessor.process(
-                config: tasks[currentIndex].config,
+                config: config,
                 outputs: outputs,
+                stagingDir: stagingDir,
                 log: { [weak self] line in self?.appendLog(line) }
             )
             tasks[currentIndex].installedAppPath = post.installedAppPath
             tasks[currentIndex].zipArchivePath = post.zipArchivePath
+
+            // 若用户勾选了 .app 但部署失败，且没有任何其他分发产物，则明确报错提醒改目录
+            if let installError = post.installError, post.finalOutputs.isEmpty {
+                tasks[currentIndex].status = .failure(
+                    message: installError,
+                    hint: "请检查目录写入权限，或在「输出与部署」页将应用部署目录改为免提权的 ~/Applications/Pake 后重试。"
+                )
+                appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 应用部署失败: \(installError)")
+                return
+            }
+
             currentBuildStage = .completed
             currentStageDetail = "构建与部署全部完成"
             tasks[currentIndex].status = .success(outputs: post.finalOutputs, duration: duration)

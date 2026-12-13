@@ -3,15 +3,18 @@ import AppKit
 
 public struct PostProcessResult: Sendable {
     public var installedAppPath: String?
+    public var installError: String?
     public var zipArchivePath: String?
     public var finalOutputs: [PakeOutputItem]
 
     public init(
         installedAppPath: String? = nil,
+        installError: String? = nil,
         zipArchivePath: String? = nil,
         finalOutputs: [PakeOutputItem] = []
     ) {
         self.installedAppPath = installedAppPath
+        self.installError = installError
         self.zipArchivePath = zipArchivePath
         self.finalOutputs = finalOutputs
     }
@@ -19,15 +22,16 @@ public struct PostProcessResult: Sendable {
 
 @MainActor
 public enum PakePostProcessor {
-    /// 执行构建完成后的定制 DMG 封装、自动归类部署与 Zip 绿色发布包生成
+    /// 执行构建完成后的应用部署 (.app)、Zip 绿色归档与定制 DMG 封装
     public static func process(
         config: PakeConfig,
         outputs: [PakeOutputItem],
+        stagingDir: URL? = nil,
         log: (String) -> Void
     ) async -> PostProcessResult {
         var result = PostProcessResult(finalOutputs: outputs)
 
-        // 1. 定位源 .app 路径（若是 DMG 则异步无感挂载提取）
+        // 1. 定位源 .app 路径（若是原生 DMG 则异步无感挂载提取）
         var sourceAppURL: URL? = nil
         var temporaryMountPoint: URL? = nil
 
@@ -38,8 +42,8 @@ public enum PakePostProcessor {
             }
         }
 
-        // 若直接产物是 DMG，且需要安装或制作 zip，则临时挂载提取 .app
-        if sourceAppURL == nil, (config.autoInstall || config.generateZipArchive) {
+        // 若直接产物是原生 DMG，且需要部署 .app 或制作 .zip，则临时挂载提取 .app
+        if sourceAppURL == nil, (config.outputApp || config.outputZip) {
             if let dmgItem = outputs.first(where: { $0.format.lowercased() == "dmg" || $0.path.hasSuffix(".dmg") }) {
                 let dmgURL = URL(fileURLWithPath: dmgItem.path)
                 let mount = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("PakeGUI_Mount_\(UUID().uuidString)")
@@ -71,13 +75,13 @@ public enum PakePostProcessor {
             return result
         }
 
-        // 2. 自动安装到指定分类目录 (Auto-Install，带 Bundle ID 防误删校验与同名自动重命名)
-        if config.autoInstall {
+        // 2. 部署 .app 至指定目录（带 Bundle ID 防误删校验与同源平滑覆盖）
+        if config.outputApp {
             let rawDir = config.installDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
             let expandedDir = (rawDir.isEmpty ? "/Applications/Pake" : (rawDir as NSString).expandingTildeInPath)
             let destDirURL = URL(fileURLWithPath: expandedDir)
 
-            log("\n[自动归类] 🚀 正在执行应用部署至指定归类目录: \(destDirURL.path)...")
+            log("\n[应用部署] 🚀 正在部署 .app 至目标目录: \(destDirURL.path)...")
 
             do {
                 try FileManager.default.createDirectory(at: destDirURL, withIntermediateDirectories: true)
@@ -89,7 +93,7 @@ public enum PakePostProcessor {
                 )
 
                 if target.shouldTrashExisting {
-                    log("[自动归类] ℹ️ 检测到同源历史版本 (\(target.bundleID ?? "unknown"))，正在安全移入废纸篓并更新: \(target.url.path)")
+                    log("[应用部署] ℹ️ 检测到同源历史版本 (\(target.bundleID ?? "unknown"))，正在安全移入废纸篓并更新: \(target.url.path)")
                     do {
                         try FileManager.default.trashItem(at: target.url, resultingItemURL: nil)
                     } catch {
@@ -99,20 +103,23 @@ public enum PakePostProcessor {
                 }
 
                 try FileManager.default.copyItem(at: appURL, to: target.url)
-                log("[自动归类] ✔ 部署成功: \(target.url.path)")
+                log("[应用部署] ✔ 部署成功: \(target.url.path)")
 
                 // 刷新 macOS LaunchServices 索引
                 NSWorkspace.shared.noteFileSystemChanged(target.url.path)
-                log("[自动归类] 💡 已加入系统 Launchpad 启动台与 Spotlight 聚焦搜索，支持随时全局唤醒。")
+                log("[应用部署] 💡 已刷新系统索引，支持直接启动或在启动台 / Spotlight 中唤醒。")
 
                 result.installedAppPath = target.url.path
             } catch {
-                log("[自动归类] ⚠️ 部署至 \(destDirURL.path) 失败 (可能受限于权限): \(error.localizedDescription)。建议使用免提权的 ~/Applications/Pake 目录。")
+                let errMsg = "部署至 \(destDirURL.path) 失败: \(error.localizedDescription)"
+                result.installError = errMsg
+                log("[应用部署] ⚠️ \(errMsg)。若权限受限，建议改用免提权的 ~/Applications/Pake 目录。")
             }
         }
 
-        // 3. 同时生成发布用 Zip 绿色归档包（后台线程执行 ditto 避免阻塞主线程 UI）
-        if config.generateZipArchive {
+        // 3. 生成发布用 Zip 绿色归档包（后台线程执行 ditto 避免阻塞主线程 UI）
+        if config.outputZip {
+            try? FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
             let zipName = "\(appURL.deletingPathExtension().lastPathComponent).zip"
             let zipURL = config.outputDir.appendingPathComponent(zipName)
 
@@ -143,11 +150,12 @@ public enum PakePostProcessor {
             }
         }
 
-        // 卸载临时挂载点（必须在删除过渡 .app 之前完成）
+        // 卸载临时挂载点（必须在清理过渡 .app 之前完成）
         await cleanupMountPoint(temporaryMountPoint)
 
-        // 4. 封装专属定制 DMG (当用户选择了自定义视觉主题或自定义卷标时)
+        // 4. 封装专属定制 DMG (当勾选了 DMG 且选择了自定义视觉主题或自定义卷标时)
         if config.needsCustomDmg {
+            try? FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
             let appBaseName = appURL.deletingPathExtension().lastPathComponent
             let dmgURL = config.outputDir.appendingPathComponent("\(appBaseName).dmg")
             let volumeName = config.dmgVolumeName ?? appBaseName
@@ -160,13 +168,19 @@ public enum PakePostProcessor {
                 customBackgroundPath: config.customDmgBackgroundPath,
                 log: log
             ) {
-                // 移除中间过渡的 .app 产物记录并清理磁盘上的过渡 .app
-                result.finalOutputs.removeAll { $0.path == appURL.path }
                 result.finalOutputs.insert(dmgItem, at: 0)
-                if FileManager.default.fileExists(atPath: appURL.path) {
-                    try? FileManager.default.removeItem(at: appURL)
-                    log("[DMG定制] 🧹 已清理中间过渡包: \(appURL.lastPathComponent)")
-                }
+            }
+        }
+
+        // 5. 移除中间过渡 .app 记录（实际 .app 已通过 installedAppPath 部署至用户指定目录，不留暂存路径）
+        if let stagingDir {
+            let stagingPrefix = stagingDir.path
+            result.finalOutputs.removeAll { $0.path.hasPrefix(stagingPrefix) }
+        } else if config.needsCustomDmg && !config.outputApp {
+            result.finalOutputs.removeAll { $0.path == appURL.path }
+            if FileManager.default.fileExists(atPath: appURL.path) {
+                try? FileManager.default.removeItem(at: appURL)
+                log("[DMG定制] 🧹 已清理中间过渡包: \(appURL.lastPathComponent)")
             }
         }
 

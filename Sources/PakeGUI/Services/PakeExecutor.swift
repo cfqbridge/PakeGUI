@@ -66,7 +66,7 @@ public final class PakeExecutor: ObservableObject {
     }
 
     /// 触发 Pake 构建任务
-    public func run(config: PakeConfig) async -> Result<[PakeOutputItem], Error> {
+    public func run(config: PakeConfig, workingDirectory: URL? = nil) async -> Result<[PakeOutputItem], Error> {
         // 防并发检查
         guard !isRunning else {
             let error = NSError(domain: "PakeExecutor", code: -1, userInfo: [NSLocalizedDescriptionKey: "已有打包任务正在运行中，请勿重复提交"])
@@ -106,6 +106,14 @@ public final class PakeExecutor: ObservableObject {
             return .failure(makeError(code: 2, message: msg, hint: hint))
         }
 
+        if !config.hasAnyOutputSelected {
+            let msg = "未选择任何输出产物"
+            let hint = "请在「输出与部署」页至少勾选一种产物格式（.app / .dmg / .zip）。"
+            self.status = .failure(message: msg, hint: hint)
+            log("[错误] ❌ \(msg)")
+            return .failure(makeError(code: 2, message: msg, hint: hint))
+        }
+
         // 前置校验外部 --inject 文件（兼容 Pake V3.20+ 严格校验，避免触发构建中断或静默丢失配置）
         if let injectIssue = config.validateExternalInjectFile() {
             self.status = .failure(message: injectIssue.message, hint: injectIssue.hint)
@@ -131,11 +139,18 @@ public final class PakeExecutor: ObservableObject {
         self.stdoutData.removeAll()
         self.stderrResidual = ""
 
+        let effectiveWorkingDir = workingDirectory ?? config.outputDir
         let effectiveVersion = config.effectiveAppVersion(fallback: envStatus.pakeVersion)
         let args = config.buildArguments(defaultVersion: envStatus.pakeVersion)
         log("[PakeGUI] 启动打包任务: \(pakeExecutable) " + args.joined(separator: " "))
         log("[PakeGUI] 目标应用版本: v\(effectiveVersion) (Pake引擎: \(envStatus.pakeVersion ?? "未知"))")
-        log("[PakeGUI] 目标产物目录: \(config.outputDir.path)")
+        log("[PakeGUI] 目标产物组合: \(config.outputSummaryText)")
+        if config.outputApp {
+            log("[PakeGUI] 应用 (.app) 部署目录: \(config.installDirectory)")
+        }
+        if config.hasPackageOutput {
+            log("[PakeGUI] 分发包输出目录: \(config.outputDir.path)")
+        }
 
         if let nodeWarning = envStatus.nodeWarningMessage {
             log("[警告] ⚠️ \(nodeWarning)")
@@ -150,19 +165,19 @@ public final class PakeExecutor: ObservableObject {
 
         if config.verboseDebug {
             log("[DEBUG] [参数列表] count=\(args.count): \(args)")
-            log("[DEBUG] [目标工作目录] \(config.outputDir.path)")
+            log("[DEBUG] [实际编译工作目录] \(effectiveWorkingDir.path)")
             let pathEnv = PakeEnvironment.fullPathEnvironment["PATH"] ?? ""
             log("[DEBUG] [进程PATH环境变量] \(pathEnv)")
         }
 
-        // 确保目标目录存在
-        try? FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
+        // 确保编译工作目录存在
+        try? FileManager.default.createDirectory(at: effectiveWorkingDir, withIntermediateDirectories: true)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: pakeExecutable)
         process.arguments = args
         process.environment = PakeEnvironment.fullPathEnvironment
-        process.currentDirectoryURL = config.outputDir
+        process.currentDirectoryURL = effectiveWorkingDir
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

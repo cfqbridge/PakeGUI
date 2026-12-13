@@ -95,7 +95,9 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     public var height: Int?
     public var hideTitleBar: Bool
     public var darkMode: Bool
-    public var targetFormat: PakeTargetFormat
+    public var outputApp: Bool
+    public var outputDmg: Bool
+    public var outputZip: Bool
     public var outputDir: URL
     public var verboseDebug: Bool
 
@@ -116,23 +118,61 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     public var customCss: String?
     public var isAdvancedExpanded: Bool
 
-    // MARK: - 部署归类与发布归档
-    public var autoInstall: Bool
+    // MARK: - 应用部署目录
     public var installDirectory: String
-    public var generateZipArchive: Bool
 
     // MARK: - DMG 个性化视觉定制
     public var dmgStyle: DmgBackgroundStyle
     public var customDmgBackgroundPath: String?
     public var dmgVolumeName: String?
 
+    /// 是否至少选择了一种输出产物
+    public var hasAnyOutputSelected: Bool {
+        outputApp || outputDmg || outputZip
+    }
+
+    /// 是否需要生成分发包（DMG 或 ZIP）
+    public var hasPackageOutput: Bool {
+        outputDmg || outputZip
+    }
+
+    /// 是否需要由 PakeGUI 原生封装定制 DMG（自定义视觉主题或自定义卷标）
     public var needsCustomDmg: Bool {
-        if targetFormat != .dmg { return false }
+        guard outputDmg else { return false }
         if dmgStyle != .pakeDefault { return true }
         if let vol = dmgVolumeName?.trimmingCharacters(in: .whitespacesAndNewlines), !vol.isEmpty {
             return true
         }
         return false
+    }
+
+    /// 传给 Pake CLI 的基础构建格式：仅当需要原生默认样式 DMG 时直出 dmg，其余统一极速出 app 再派生
+    public var pakeCliTarget: PakeTargetFormat {
+        (outputDmg && !needsCustomDmg) ? .dmg : .app
+    }
+
+    /// 是否应使用临时暂存目录运行 Pake 编译（避免在分发输出目录留下中间 .app 垃圾）
+    public var usesStagingWorkingDirectory: Bool {
+        pakeCliTarget == .app
+    }
+
+    /// 是否需要进入封装部署后处理阶段
+    public var needsPostProcessing: Bool {
+        outputApp || outputZip || needsCustomDmg
+    }
+
+    /// 已选产物的简短徽章文本列表
+    public var outputBadgeLabels: [String] {
+        var labels: [String] = []
+        if outputApp { labels.append("APP") }
+        if outputDmg { labels.append("DMG") }
+        if outputZip { labels.append("ZIP") }
+        return labels.isEmpty ? ["APP"] : labels
+    }
+
+    /// 兼容旧接口的展示字符串
+    public var outputSummaryText: String {
+        outputBadgeLabels.joined(separator: " · ")
     }
 
     public var hasCustomAdvancedSettings: Bool {
@@ -161,7 +201,9 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         height: Int? = 780,
         hideTitleBar: Bool = false,
         darkMode: Bool = false,
-        targetFormat: PakeTargetFormat = .dmg,
+        outputApp: Bool = true,
+        outputDmg: Bool = false,
+        outputZip: Bool = false,
         outputDir: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads"),
         verboseDebug: Bool = true,
         showSystemTray: Bool = false,
@@ -179,9 +221,7 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         injectFilePath: String? = nil,
         customCss: String? = nil,
         isAdvancedExpanded: Bool = false,
-        autoInstall: Bool = false,
         installDirectory: String = "/Applications/Pake",
-        generateZipArchive: Bool = false,
         dmgStyle: DmgBackgroundStyle = .pakeDefault,
         customDmgBackgroundPath: String? = nil,
         dmgVolumeName: String? = nil
@@ -194,7 +234,9 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.height = height
         self.hideTitleBar = hideTitleBar
         self.darkMode = darkMode
-        self.targetFormat = targetFormat
+        self.outputApp = outputApp
+        self.outputDmg = outputDmg
+        self.outputZip = outputZip
         self.outputDir = outputDir
         self.verboseDebug = verboseDebug
         self.showSystemTray = showSystemTray
@@ -212,12 +254,57 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.injectFilePath = injectFilePath
         self.customCss = customCss
         self.isAdvancedExpanded = isAdvancedExpanded
-        self.autoInstall = autoInstall
         self.installDirectory = installDirectory
-        self.generateZipArchive = generateZipArchive
         self.dmgStyle = dmgStyle
         self.customDmgBackgroundPath = customDmgBackgroundPath
         self.dmgVolumeName = dmgVolumeName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url, name, appVersion, iconPath, width, height
+        case hideTitleBar, darkMode, outputApp, outputDmg, outputZip, outputDir, verboseDebug
+        case showSystemTray, newWindow, exitOnClose, noRestoreLastUrl, enableFind
+        case alwaysOnTop, multiInstance, multiWindow, forceInternalNavigation, navigationButtons
+        case zoom, userAgent, injectFilePath, customCss, isAdvancedExpanded
+        case installDirectory, dmgStyle, customDmgBackgroundPath, dmgVolumeName
+        // 旧版 JSON 备份向后兼容字段（仅用于反序列化迁移）
+        case targetFormat, autoInstall, generateZipArchive
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(url, forKey: .url)
+        try c.encode(name, forKey: .name)
+        try c.encode(appVersion, forKey: .appVersion)
+        try c.encodeIfPresent(iconPath, forKey: .iconPath)
+        try c.encodeIfPresent(width, forKey: .width)
+        try c.encodeIfPresent(height, forKey: .height)
+        try c.encode(hideTitleBar, forKey: .hideTitleBar)
+        try c.encode(darkMode, forKey: .darkMode)
+        try c.encode(outputApp, forKey: .outputApp)
+        try c.encode(outputDmg, forKey: .outputDmg)
+        try c.encode(outputZip, forKey: .outputZip)
+        try c.encode(outputDir, forKey: .outputDir)
+        try c.encode(verboseDebug, forKey: .verboseDebug)
+        try c.encode(showSystemTray, forKey: .showSystemTray)
+        try c.encode(newWindow, forKey: .newWindow)
+        try c.encode(exitOnClose, forKey: .exitOnClose)
+        try c.encode(noRestoreLastUrl, forKey: .noRestoreLastUrl)
+        try c.encode(enableFind, forKey: .enableFind)
+        try c.encode(alwaysOnTop, forKey: .alwaysOnTop)
+        try c.encode(multiInstance, forKey: .multiInstance)
+        try c.encode(multiWindow, forKey: .multiWindow)
+        try c.encode(forceInternalNavigation, forKey: .forceInternalNavigation)
+        try c.encode(navigationButtons, forKey: .navigationButtons)
+        try c.encode(zoom, forKey: .zoom)
+        try c.encodeIfPresent(userAgent, forKey: .userAgent)
+        try c.encodeIfPresent(injectFilePath, forKey: .injectFilePath)
+        try c.encodeIfPresent(customCss, forKey: .customCss)
+        try c.encode(isAdvancedExpanded, forKey: .isAdvancedExpanded)
+        try c.encode(installDirectory, forKey: .installDirectory)
+        try c.encode(dmgStyle, forKey: .dmgStyle)
+        try c.encodeIfPresent(customDmgBackgroundPath, forKey: .customDmgBackgroundPath)
+        try c.encodeIfPresent(dmgVolumeName, forKey: .dmgVolumeName)
     }
 
     public init(from decoder: Decoder) throws {
@@ -233,8 +320,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 780
         self.hideTitleBar = try c.decodeIfPresent(Bool.self, forKey: .hideTitleBar) ?? false
         self.darkMode = try c.decodeIfPresent(Bool.self, forKey: .darkMode) ?? false
-        self.targetFormat = try c.decodeIfPresent(PakeTargetFormat.self, forKey: .targetFormat) ?? .dmg
-        self.outputDir = try c.decodeIfPresent(URL.self, forKey: .outputDir) ?? defaultDownloads
+        let decodedOutputDir = try c.decodeIfPresent(URL.self, forKey: .outputDir) ?? defaultDownloads
+        self.outputDir = decodedOutputDir
         self.verboseDebug = try c.decodeIfPresent(Bool.self, forKey: .verboseDebug) ?? true
         self.showSystemTray = try c.decodeIfPresent(Bool.self, forKey: .showSystemTray) ?? false
         self.newWindow = try c.decodeIfPresent(Bool.self, forKey: .newWindow) ?? true
@@ -252,12 +339,45 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.injectFilePath = try c.decodeIfPresent(String.self, forKey: .injectFilePath)
         self.customCss = try c.decodeIfPresent(String.self, forKey: .customCss)
         self.isAdvancedExpanded = try c.decodeIfPresent(Bool.self, forKey: .isAdvancedExpanded) ?? false
-        self.autoInstall = try c.decodeIfPresent(Bool.self, forKey: .autoInstall) ?? false
-        self.installDirectory = try c.decodeIfPresent(String.self, forKey: .installDirectory) ?? "/Applications/Pake"
-        self.generateZipArchive = try c.decodeIfPresent(Bool.self, forKey: .generateZipArchive) ?? false
         self.dmgStyle = try c.decodeIfPresent(DmgBackgroundStyle.self, forKey: .dmgStyle) ?? .pakeDefault
         self.customDmgBackgroundPath = try c.decodeIfPresent(String.self, forKey: .customDmgBackgroundPath)
         self.dmgVolumeName = try c.decodeIfPresent(String.self, forKey: .dmgVolumeName)
+
+        let decodedInstallDir = try c.decodeIfPresent(String.self, forKey: .installDirectory) ?? "/Applications/Pake"
+
+        // 优先读取新版多选产物字段；若不存在则从旧版 targetFormat / autoInstall / generateZipArchive 无损迁移
+        let newApp = try c.decodeIfPresent(Bool.self, forKey: .outputApp)
+        let newDmg = try c.decodeIfPresent(Bool.self, forKey: .outputDmg)
+        let newZip = try c.decodeIfPresent(Bool.self, forKey: .outputZip)
+        if newApp != nil || newDmg != nil || newZip != nil {
+            let resolvedApp = newApp ?? false
+            let resolvedDmg = newDmg ?? false
+            let resolvedZip = newZip ?? false
+            if resolvedApp || resolvedDmg || resolvedZip {
+                self.outputApp = resolvedApp
+                self.outputDmg = resolvedDmg
+                self.outputZip = resolvedZip
+            } else {
+                self.outputApp = true
+                self.outputDmg = false
+                self.outputZip = false
+            }
+            self.installDirectory = decodedInstallDir
+        } else {
+            let legacyFormat = try c.decodeIfPresent(PakeTargetFormat.self, forKey: .targetFormat) ?? .dmg
+            let legacyAutoInstall = try c.decodeIfPresent(Bool.self, forKey: .autoInstall) ?? false
+            let legacyZip = try c.decodeIfPresent(Bool.self, forKey: .generateZipArchive) ?? false
+
+            self.outputApp = (legacyFormat == .app) || legacyAutoInstall
+            self.outputDmg = (legacyFormat == .dmg)
+            self.outputZip = legacyZip
+            // 若旧配置仅选择了独立 .app 且未开自动安装，则沿用旧输出目录作为部署目录，保持原意图
+            if legacyFormat == .app && !legacyAutoInstall {
+                self.installDirectory = decodedOutputDir.path
+            } else {
+                self.installDirectory = decodedInstallDir
+            }
+        }
     }
 
     /// 获取最终生效的应用版本号（若未填写，默认回退至当前环境检测到的 Pake 版本）
@@ -394,9 +514,9 @@ public struct PakeConfig: Equatable, Sendable, Codable {
             args.append(cssFile.path)
         }
 
-        // 产物格式指定：若开启了自定义 DMG 视觉定制，则先让 Pake 极速生成 .app，再由 PakeGUI 原生封装定制 DMG
+        // 产物格式指定：仅当需要 Pake 原生默认 DMG 时直出 dmg；其余场景（仅 APP / ZIP / 定制 DMG）统一极速出 app 再由后处理派生
         args.append("--targets")
-        args.append(needsCustomDmg ? PakeTargetFormat.app.rawValue : targetFormat.rawValue)
+        args.append(pakeCliTarget.rawValue)
 
         // 必须开启 --json 模式以供自动化解析与禁止交互式提示
         args.append("--json")

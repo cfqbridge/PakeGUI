@@ -235,7 +235,7 @@ struct ContentView: View {
 
                     Spacer()
 
-                    Text(task.config.targetFormat.rawValue.uppercased())
+                    Text(task.config.outputSummaryText)
                         .font(.system(size: 9, weight: .bold))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -409,7 +409,7 @@ struct ContentView: View {
                 BuildPipelineStepperView(
                     currentStage: vm.batchExecutor.currentBuildStage,
                     stageDetail: vm.batchExecutor.currentStageDetail,
-                    needsPostProcessing: task.config.needsCustomDmg || task.config.autoInstall || task.config.generateZipArchive
+                    needsPostProcessing: task.config.needsPostProcessing
                 )
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
@@ -570,75 +570,76 @@ struct ContentView: View {
     // MARK: - Tab 2: 输出与部署
     @ViewBuilder
     private func outputTabForm(index: Int, taskId: UUID) -> some View {
+        let cfg = vm.batchExecutor.tasks[index].config
+        let selectedCount = (cfg.outputApp ? 1 : 0) + (cfg.outputDmg ? 1 : 0) + (cfg.outputZip ? 1 : 0)
+        let packageDirLabel: String = {
+            switch (cfg.outputDmg, cfg.outputZip) {
+            case (true, true): return "DMG / ZIP 输出目录"
+            case (true, false): return "DMG 输出目录"
+            case (false, true): return "ZIP 输出目录"
+            case (false, false): return "分发包输出目录"
+            }
+        }()
+
         Form {
-            Section("构建格式与输出目录") {
-                LabeledContent("产物格式") {
-                    Picker("", selection: $vm.batchExecutor.tasks[index].config.targetFormat) {
-                        ForEach(PakeTargetFormat.allCases) { format in
-                            Text(format.displayName).tag(format)
+            Section {
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "独立应用 (.app)",
+                        message: "构建完成后直接部署至下方指定的「应用部署目录」，自动通过 Bundle ID 校验并安全替换同源旧版，同时刷新 Launchpad 启动台与 Spotlight 索引。不会在其他目录残留多余副本。"
+                    )
+                } label: {
+                    Toggle(isOn: $vm.batchExecutor.tasks[index].config.outputApp) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("独立应用 (.app)")
+                            Text("本机直接使用，部署后自动加入启动台与 Spotlight")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: 260)
-                }
-
-                LabeledContent("输出目标目录") {
-                    HStack(spacing: 8) {
-                        Text(vm.batchExecutor.tasks[index].config.outputDir.path)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color(NSColor.textBackgroundColor))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Button("更改...") {
-                            vm.selectOutputDirectory(for: taskId)
-                        }
-                        .fixedSize()
-
-                        Button {
-                            NSWorkspace.shared.open(vm.batchExecutor.tasks[index].config.outputDir)
-                        } label: {
-                            Image(systemName: "arrow.up.right.square")
-                        }
-                        .help("在访达中打开此目录")
-                        .fixedSize()
-                    }
+                    .disabled(cfg.outputApp && selectedCount == 1)
                 }
 
                 LabeledContent {
                     InfoPopoverButton(
-                        title: "发布用 .zip 绿色归档包",
-                        message: "使用 macOS 原生 ditto 工具打包，完整保留应用代码签名与符号链接，适合直接上传 GitHub Releases 或团队分享。"
+                        title: "安装镜像 (.dmg)",
+                        message: "生成标准 macOS 磁盘映像安装包，适合跨设备分发或分享给他人；勾选后可在下方自定义安装窗口背景与卷标。"
                     )
                 } label: {
-                    Toggle("同时生成发布用 .zip 绿色归档包", isOn: $vm.batchExecutor.tasks[index].config.generateZipArchive)
+                    Toggle(isOn: $vm.batchExecutor.tasks[index].config.outputDmg) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("安装镜像 (.dmg)")
+                            Text("标准 macOS 拖拽安装包，适合分享与自定义视觉背景")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(cfg.outputDmg && selectedCount == 1)
                 }
-            }
 
-            if vm.batchExecutor.tasks[index].config.targetFormat == .dmg {
-                Section("DMG 视觉定制") {
-                    DmgCustomizationView(config: $vm.batchExecutor.tasks[index].config)
-                }
-            }
-
-            Section("自动归类部署") {
                 LabeledContent {
                     InfoPopoverButton(
-                        title: "自动归类部署说明",
-                        message: "构建完成后将自动创建目标分类子目录并平滑替换旧版本，同时刷新 LaunchServices 索引，让应用即刻出现在启动台与 Spotlight 搜索中。"
+                        title: "绿色压缩包 (.zip)",
+                        message: "使用 macOS 原生 ditto 工具打包，完整保留应用代码签名与符号链接，适合直接上传 GitHub Releases 或团队传输。"
                     )
                 } label: {
-                    Toggle("构建完成后自动安装部署至分类目录", isOn: $vm.batchExecutor.tasks[index].config.autoInstall)
+                    Toggle(isOn: $vm.batchExecutor.tasks[index].config.outputZip) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("绿色压缩包 (.zip)")
+                            Text("保留完整代码签名，适合上传 Release 或绿色分发")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(cfg.outputZip && selectedCount == 1)
                 }
+            } header: {
+                Text("选择输出产物（可多选，一次编译同时生成）")
+            }
 
-                if vm.batchExecutor.tasks[index].config.autoInstall {
-                    LabeledContent("常用路径预设") {
+            Section("产物存放位置") {
+                if cfg.outputApp {
+                    LabeledContent("应用 (.app) 预设") {
                         HStack(spacing: 8) {
                             presetDirButton(index: index, label: "/Applications/Pake (推荐)", path: "/Applications/Pake")
                             presetDirButton(index: index, label: "~/Applications/Pake (免提权)", path: "~/Applications/Pake")
@@ -646,7 +647,7 @@ struct ContentView: View {
                         }
                     }
 
-                    LabeledContent("安装目标路径") {
+                    LabeledContent("应用 (.app) 部署目录") {
                         HStack(spacing: 8) {
                             TextField("", text: $vm.batchExecutor.tasks[index].config.installDirectory, prompt: Text("/Applications/Pake"))
                                 .labelsHidden()
@@ -656,9 +657,57 @@ struct ContentView: View {
                             Button("浏览...") {
                                 vm.selectInstallDirectory(for: taskId)
                             }
-                            .controlSize(.small)
+                            .fixedSize()
+
+                            Button {
+                                let raw = vm.batchExecutor.tasks[index].config.installDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let expanded = (raw.isEmpty ? "/Applications/Pake" : (raw as NSString).expandingTildeInPath)
+                                let url = URL(fileURLWithPath: expanded)
+                                try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                                NSWorkspace.shared.open(url)
+                            } label: {
+                                Image(systemName: "arrow.up.right.square")
+                            }
+                            .help("在访达中打开部署目录")
+                            .fixedSize()
                         }
                     }
+                }
+
+                if cfg.hasPackageOutput {
+                    LabeledContent(packageDirLabel) {
+                        HStack(spacing: 8) {
+                            Text(cfg.outputDir.path)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color(NSColor.textBackgroundColor))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button("更改...") {
+                                vm.selectOutputDirectory(for: taskId)
+                            }
+                            .fixedSize()
+
+                            Button {
+                                NSWorkspace.shared.open(cfg.outputDir)
+                            } label: {
+                                Image(systemName: "arrow.up.right.square")
+                            }
+                            .help("在访达中打开输出目录")
+                            .fixedSize()
+                        }
+                    }
+                }
+            }
+
+            if cfg.outputDmg {
+                Section("DMG 视觉定制") {
+                    DmgCustomizationView(config: $vm.batchExecutor.tasks[index].config)
                 }
             }
         }

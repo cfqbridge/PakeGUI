@@ -35,7 +35,7 @@ struct ResultBannerView: View {
                     Spacer()
                 }
 
-                // 若开启了自动归类部署并成功安装，显示专属启动卡片
+                // 若已部署 .app，显示专属启动卡片
                 if let installedPath = task.installedAppPath {
                     HStack(spacing: 10) {
                         Image(systemName: "shippingbox.fill")
@@ -44,7 +44,7 @@ struct ResultBannerView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text("已自动部署至分类目录")
+                                Text("应用 (.app) 已部署就绪")
                                     .font(.caption.bold())
                                     .foregroundStyle(.primary)
 
