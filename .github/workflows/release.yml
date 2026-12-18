@@ -45,6 +45,9 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Run unit tests
+        run: swift test
+
       - name: Build and sign PakeGUI.app
         run: |
           chmod +x scripts/build-app.sh

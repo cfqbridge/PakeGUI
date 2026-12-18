@@ -109,7 +109,7 @@ public final class PakeViewModel: ObservableObject {
     }
 
     public func addNewTask() {
-        let defaultVer = envStatus?.pakeVersion ?? "3.18.0"
+        let defaultVer = envStatus?.pakeVersion ?? PakeConfig.fallbackPakeVersion
         let newId = batchExecutor.addTask(defaultVersion: defaultVer)
         selectedTaskId = newId
     }

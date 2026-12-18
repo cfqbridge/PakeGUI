@@ -341,26 +341,8 @@ public enum DmgBuilder {
     }
 
     private static func runProcess(executable: String, arguments: [String]) async -> (code: Int32, stdout: Data, stderr: String) {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                let outPipe = Pipe()
-                let errPipe = Pipe()
-                process.standardOutput = outPipe
-                process.standardError = errPipe
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errStr = String(data: errData, encoding: .utf8) ?? ""
-                    continuation.resume(returning: (process.terminationStatus, outData, errStr))
-                } catch {
-                    continuation.resume(returning: (-1, Data(), error.localizedDescription))
-                }
-            }
-        }
+        let res = await ProcessRunner.run(executable: executable, arguments: arguments)
+        let err = res.launchError ?? res.stderrString
+        return (res.exitCode, res.stdout, err)
     }
 }

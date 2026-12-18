@@ -19,6 +19,7 @@ public final class PakeLogStore: @unchecked Sendable {
     private let ioQueue = DispatchQueue(label: "fun.tw93.pakegui.logstore", qos: .utility)
     private let retentionDays: Int = 30
     private var hasPrunedOldLogs = false
+    private var openHandles: [Channel: (day: String, handle: FileHandle)] = [:]
 
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -101,25 +102,36 @@ public final class PakeLogStore: @unchecked Sendable {
     }
 
     private func writeRaw(_ text: String, channel: Channel, date: Date) {
-        ensureDirectoryExists()
-
         if !hasPrunedOldLogs {
+            ensureDirectoryExists()
             hasPrunedOldLogs = true
             pruneOldLogsIfNeeded(now: date)
         }
 
         let day = Self.dayFormatter.string(from: date)
-        let fileURL = Self.logsDirectoryURL.appendingPathComponent("\(channel.rawValue)-\(day).log")
         guard let data = text.data(using: .utf8) else { return }
 
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            if let handle = try? FileHandle(forWritingTo: fileURL) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
+        if let active = openHandles[channel], active.day == day {
+            do {
+                try active.handle.write(contentsOf: data)
+                return
+            } catch {
+                try? active.handle.close()
+                openHandles[channel] = nil
             }
-        } else {
-            try? data.write(to: fileURL, options: .atomic)
+        } else if let stale = openHandles.removeValue(forKey: channel) {
+            try? stale.handle.close()
+        }
+
+        ensureDirectoryExists()
+        let fileURL = Self.logsDirectoryURL.appendingPathComponent("\(channel.rawValue)-\(day).log")
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+        }
+        if let handle = try? FileHandle(forWritingTo: fileURL) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            openHandles[channel] = (day: day, handle: handle)
         }
     }
 

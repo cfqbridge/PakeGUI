@@ -9,7 +9,7 @@ cd "$PROJECT_DIR"
 
 APP_NAME="PakeGUI"
 BUNDLE_ID="fun.tw93.pakegui"
-VERSION="1.3.22.2"
+VERSION="1.3.22.3"
 BUILD_CONFIGURATION="${1:-release}"
 
 echo "==> [1/4] 构建 Swift 可执行文件 (配置: $BUILD_CONFIGURATION)..."

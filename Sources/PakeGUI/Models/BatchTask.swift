@@ -37,6 +37,7 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
     public var createdAt: Date
     public var installedAppPath: String?
     public var zipArchivePath: String?
+    public var warnings: [String]
 
     public init(
         id: UUID = UUID(),
@@ -44,7 +45,8 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
         status: BatchTaskStatus = .idle,
         createdAt: Date = Date(),
         installedAppPath: String? = nil,
-        zipArchivePath: String? = nil
+        zipArchivePath: String? = nil,
+        warnings: [String] = []
     ) {
         self.id = id
         self.config = config
@@ -52,6 +54,22 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
         self.createdAt = createdAt
         self.installedAppPath = installedAppPath
         self.zipArchivePath = zipArchivePath
+        self.warnings = warnings
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, config, status, createdAt, installedAppPath, zipArchivePath, warnings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.config = try c.decodeIfPresent(PakeConfig.self, forKey: .config) ?? PakeConfig()
+        self.status = try c.decodeIfPresent(BatchTaskStatus.self, forKey: .status) ?? .idle
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.installedAppPath = try c.decodeIfPresent(String.self, forKey: .installedAppPath)
+        self.zipArchivePath = try c.decodeIfPresent(String.self, forKey: .zipArchivePath)
+        self.warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
     }
 
     public var displayTitle: String {
@@ -70,7 +88,7 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
 
 /// 导出任务备份套件数据契约
 public struct PakeTaskSuite: Codable {
-    public static let currentAppVersion = "1.3.22.2"
+    public static let currentAppVersion = "1.3.22.3"
 
     public let suiteName: String
     public let appVersion: String

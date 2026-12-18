@@ -100,19 +100,118 @@ public enum PakeEnvironment {
     public static let minimumNodeVersionForPake321 = "22.12.0"
     public static let minimumNodeVersionLegacy = "20.9.0"
 
-    private static let searchPaths = [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        NSHomeDirectory() + "/.cargo/bin",
-        NSHomeDirectory() + "/.npm-global/bin"
+    private static let staticFallbackSearchPaths: [String] = {
+        let home = NSHomeDirectory()
+        return [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            home + "/.cargo/bin",
+            home + "/.npm-global/bin",
+            home + "/Library/pnpm",
+            home + "/.volta/bin",
+            home + "/.fnm/current/bin",
+            home + "/.nvm/current/bin",
+            home + "/.asdf/shims",
+            home + "/.local/share/mise/shims"
+        ]
+    }()
+
+    /// 登录 Shell 环境探测结果缓存（兼容 nvm/fnm/volta/pnpm 与代理变量）
+    private final class ShellEnvCache: @unchecked Sendable {
+        static let shared = ShellEnvCache()
+        private let lock = NSLock()
+        private var hasProbed = false
+        private var extraPaths: [String] = []
+        private var proxyVars: [String: String] = [:]
+
+        func snapshot() -> (hasProbed: Bool, extraPaths: [String], proxyVars: [String: String]) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (hasProbed, extraPaths, proxyVars)
+        }
+
+        func update(extraPaths: [String], proxyVars: [String: String]) {
+            lock.lock()
+            defer { lock.unlock() }
+            self.hasProbed = true
+            self.extraPaths = extraPaths
+            self.proxyVars = proxyVars
+        }
+    }
+
+    private static let proxyEnvKeys: Set<String> = [
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy"
     ]
+
+    /// 异步探测用户登录 Shell 的 PATH 与代理环境变量（3 秒超时，仅首次执行并缓存）
+    public static func warmShellEnvironmentIfNeeded() async {
+        if ShellEnvCache.shared.snapshot().hasProbed { return }
+
+        let shellPath = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        let validShell = FileManager.default.isExecutableFile(atPath: shellPath) ? shellPath : "/bin/zsh"
+        let probeCmd = "printf '__PAKEGUI_ENV_START__\\n'; /usr/bin/env; printf '__PAKEGUI_ENV_END__\\n'"
+
+        let res = await ProcessRunner.run(
+            executable: validShell,
+            arguments: ["-lic", probeCmd],
+            timeout: 3.0
+        )
+
+        guard res.exitCode == 0, !res.timedOut else {
+            ShellEnvCache.shared.update(extraPaths: [], proxyVars: [:])
+            return
+        }
+
+        let raw = res.stdoutString
+        guard let startRange = raw.range(of: "__PAKEGUI_ENV_START__\n"),
+              let endRange = raw.range(of: "__PAKEGUI_ENV_END__", range: startRange.upperBound..<raw.endIndex) else {
+            ShellEnvCache.shared.update(extraPaths: [], proxyVars: [:])
+            return
+        }
+
+        let block = String(raw[startRange.upperBound..<endRange.lowerBound])
+        var probedPaths: [String] = []
+        var probedProxies: [String: String] = [:]
+
+        for line in block.split(whereSeparator: \.isNewline) {
+            guard let eqIdx = line.firstIndex(of: "=") else { continue }
+            let key = String(line[..<eqIdx])
+            let val = String(line[line.index(after: eqIdx)...])
+            if key == "PATH" {
+                probedPaths = val.split(separator: ":").map(String.init).filter { !$0.isEmpty }
+            } else if proxyEnvKeys.contains(key), !val.isEmpty {
+                probedProxies[key] = val
+            }
+        }
+
+        ShellEnvCache.shared.update(extraPaths: probedPaths, proxyVars: probedProxies)
+    }
+
+    private static var effectiveSearchPaths: [String] {
+        let cached = ShellEnvCache.shared.snapshot()
+        var seen = Set<String>()
+        var merged: [String] = []
+        // 优先使用登录 Shell 探测到的 PATH（确保 nvm/fnm/volta/pnpm 生效），再追加静态兜底路径
+        for path in cached.extraPaths + staticFallbackSearchPaths {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !seen.contains(trimmed) else { continue }
+            seen.insert(trimmed)
+            merged.append(trimmed)
+        }
+        return merged
+    }
 
     public static var fullPathEnvironment: [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let pathStr = searchPaths.joined(separator: ":")
-        if let existing = env["PATH"] {
+        let cached = ShellEnvCache.shared.snapshot()
+        for (k, v) in cached.proxyVars where env[k] == nil {
+            env[k] = v
+        }
+        let pathStr = effectiveSearchPaths.joined(separator: ":")
+        if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(pathStr):\(existing)"
         } else {
             env["PATH"] = pathStr
@@ -122,13 +221,30 @@ public enum PakeEnvironment {
 
     /// 定位二进制文件的绝对路径
     public static func findExecutable(_ name: String) -> String? {
-        for dir in searchPaths {
+        for dir in effectiveSearchPaths {
             let candidate = URL(fileURLWithPath: dir).appendingPathComponent(name).path
             if FileManager.default.isExecutableFile(atPath: candidate) {
                 return candidate
             }
         }
         return nil
+    }
+
+    /// 根据解析符号链接后的可执行文件路径精确判断 Pake 安装来源
+    public static func classifyInstallSource(resolvedPath: String) -> PakeInstallSource {
+        // 先判 node_modules / npm / pnpm / nvm / volta / fnm，避免 Homebrew Node 下 npm i -g 被误判为 Homebrew formula
+        if resolvedPath.contains("/node_modules/")
+            || resolvedPath.contains(".npm-global")
+            || resolvedPath.contains("/pnpm/")
+            || resolvedPath.contains("/.nvm/")
+            || resolvedPath.contains("/.volta/")
+            || resolvedPath.contains("/.fnm/") {
+            return .npm
+        }
+        if resolvedPath.contains("/Cellar/") {
+            return .homebrew
+        }
+        return .manual
     }
 
     /// 版本号对比 (v1 < v2 返回 true)
@@ -214,6 +330,9 @@ public enum PakeEnvironment {
 
     /// 检测当前系统的 Pake CLI 及其工具链环境
     public static func detect(checkOnlineUpdate: Bool = true) async -> EnvironmentStatus {
+        // 首次检测时探测用户登录 Shell PATH 与代理环境变量（3 秒超时，后续复用缓存）
+        await warmShellEnvironmentIfNeeded()
+
         let pakePath = findExecutable("pake")
         let nodePath = findExecutable("node")
         let cargoPath = findExecutable("cargo")
@@ -223,43 +342,36 @@ public enum PakeEnvironment {
         let isNodeAvailable = nodePath != nil
         let isRustAvailable = cargoPath != nil || rustcPath != nil
 
-        var pakeVersion: String? = nil
         var installSource: PakeInstallSource = .missing
-
         if let pake = pakePath {
-            pakeVersion = await getCommandOutput(executable: pake, arguments: ["--version"])?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
             let resolved = URL(fileURLWithPath: pake).resolvingSymlinksInPath().path
-            if resolved.contains("Cellar") || resolved.contains("homebrew") || resolved.contains("Homebrew") {
-                installSource = .homebrew
-            } else if resolved.contains("npm") || resolved.contains("node_modules") || resolved.contains(".npm-global") {
-                installSource = .npm
-            } else {
-                installSource = .manual
-            }
+            installSource = classifyInstallSource(resolvedPath: resolved)
         }
 
-        var nodeVersion: String? = nil
-        if let node = nodePath {
-            nodeVersion = await getCommandOutput(executable: node, arguments: ["--version"])?
+        // 并行获取各工具链版本（带 5 秒超时，防止单个工具卡死阻塞启动）
+        async let pakeVerTask: String? = {
+            guard let pake = pakePath else { return nil }
+            return await getCommandOutput(executable: pake, arguments: ["--version"])?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        var rustVersion: String? = nil
-        if let cargo = cargoPath {
-            let raw = await getCommandOutput(executable: cargo, arguments: ["--version"])?
+        }()
+        async let nodeVerTask: String? = {
+            guard let node = nodePath else { return nil }
+            return await getCommandOutput(executable: node, arguments: ["--version"])?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let raw = raw {
-                // e.g. cargo 1.99.1 (5f94df478 ...) -> 1.99.1
-                let parts = raw.components(separatedBy: " ")
-                if parts.count >= 2 {
-                    rustVersion = parts[1]
-                } else {
-                    rustVersion = raw
-                }
+        }()
+        async let rustVerTask: String? = {
+            guard let cargo = cargoPath else { return nil }
+            guard let raw = await getCommandOutput(executable: cargo, arguments: ["--version"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return nil
             }
-        }
+            let parts = raw.components(separatedBy: " ")
+            return parts.count >= 2 ? parts[1] : raw
+        }()
+
+        let pakeVersion = await pakeVerTask
+        let nodeVersion = await nodeVerTask
+        let rustVersion = await rustVerTask
 
         var latestNpmVersion: String? = nil
         var latestBrewVersion: String? = nil
@@ -308,27 +420,13 @@ public enum PakeEnvironment {
     }
 
     private static func getCommandOutput(executable: String, arguments: [String]) async -> String? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                process.environment = fullPathEnvironment
-
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                process.standardError = Pipe() // 忽略 stderr
-
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    let output = String(data: data, encoding: .utf8)
-                    continuation.resume(returning: output)
-                } catch {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
+        let res = await ProcessRunner.run(
+            executable: executable,
+            arguments: arguments,
+            environment: fullPathEnvironment,
+            timeout: 5.0
+        )
+        guard res.exitCode == 0, !res.timedOut else { return nil }
+        return res.stdoutString
     }
 }

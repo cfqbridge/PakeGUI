@@ -9,12 +9,18 @@ public final class PakeBatchExecutor: ObservableObject {
     @Published public private(set) var currentRunningTaskId: UUID? = nil
     @Published public private(set) var currentBuildStage: BuildStage = .preparing
     @Published public private(set) var currentStageDetail: String = ""
-    @Published public private(set) var batchLogs: [String] = []
+
+    /// 独立节流日志缓冲区（仅由 ConsoleLogView 观察，避免刷屏触发主界面全量重绘）
+    public let logBuffer = PakeLogBuffer()
 
     public var singleExecutor = PakeExecutor()
     private var isCancellationRequested = false
+    private let persistence: PakeTaskPersistence?
+    private var cancellables = Set<AnyCancellable>()
 
-    public init() {
+    public init(persistence: PakeTaskPersistence? = .shared) {
+        self.persistence = persistence
+
         // 绑定单任务执行器的日志与构建阶段回调
         singleExecutor.onLogLine = { [weak self] line in
             self?.appendLog(line)
@@ -24,10 +30,36 @@ public final class PakeBatchExecutor: ObservableObject {
             self?.currentStageDetail = detail
         }
 
-        // 初始化时若无任务，自动添加一个默认待配置任务
-        if tasks.isEmpty {
-            tasks.append(BatchTask())
+        // 启动时优先恢复本地持久化队列；若无则初始化一个默认待配置任务
+        if let restored = persistence?.loadTasks(), !restored.isEmpty {
+            self.tasks = restored
+        } else {
+            self.tasks = [BatchTask()]
         }
+
+        // 监听任务列表变更：800ms 防抖自动落盘，并在应用退出前立即保存
+        if let persistence {
+            $tasks
+                .dropFirst()
+                .debounce(for: .milliseconds(800), scheduler: RunLoop.main)
+                .sink { latestTasks in
+                    persistence.saveTasks(latestTasks)
+                }
+                .store(in: &cancellables)
+
+            NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    persistence.saveTasks(self.tasks)
+                }
+                .store(in: &cancellables)
+        }
+    }
+
+    /// 立即将当前任务队列落盘（适用于测试或关键节点强制保存）
+    @discardableResult
+    public func saveTasksNow() -> Bool {
+        persistence?.saveTasks(tasks) ?? false
     }
 
     public var completedSuccessCount: Int {
@@ -85,7 +117,7 @@ public final class PakeBatchExecutor: ObservableObject {
     }
 
     public func clearLogs() {
-        batchLogs.removeAll()
+        logBuffer.clear()
         singleExecutor.clearLogs()
     }
 
@@ -121,32 +153,38 @@ public final class PakeBatchExecutor: ObservableObject {
         appendLog("\n[PakeQueue] ========================================")
         appendLog("[PakeQueue] 🚀 批量任务启动 (强制全部重构: \(forceRebuildAll)), 总任务数: \(tasks.count)")
 
+        var targetIds: [UUID] = []
         for i in 0..<tasks.count {
             if forceRebuildAll {
                 tasks[i].status = .queued
+                targetIds.append(tasks[i].id)
             } else if case .success = tasks[i].status {
                 // 保留成功状态
             } else {
                 tasks[i].status = .queued
+                targetIds.append(tasks[i].id)
             }
         }
 
-        for i in 0..<tasks.count {
+        for (stepIdx, taskId) in targetIds.enumerated() {
             if isCancellationRequested {
                 appendLog("[PakeQueue] ⏹ 批量任务已被用户取消。")
                 break
             }
 
-            if !forceRebuildAll, case .success = tasks[i].status {
+            guard let idx = tasks.firstIndex(where: { $0.id == taskId }) else {
                 continue
             }
 
-            let taskId = tasks[i].id
+            if !forceRebuildAll, case .success = tasks[idx].status {
+                continue
+            }
+
             currentRunningTaskId = taskId
-            let taskTitle = tasks[i].displayTitle
+            let taskTitle = tasks[idx].displayTitle
 
             appendLog("\n[PakeQueue] ----------------------------------------")
-            appendLog("[PakeQueue] [\(i + 1)/\(tasks.count)] 正在处理任务: \(taskTitle)")
+            appendLog("[PakeQueue] [\(stepIdx + 1)/\(targetIds.count)] 正在处理任务: \(taskTitle)")
 
             await runAndFinalizeTask(id: taskId, taskTitle: taskTitle, logPrefix: "[PakeQueue]")
         }
@@ -156,6 +194,7 @@ public final class PakeBatchExecutor: ObservableObject {
 
         appendLog("\n[PakeQueue] ========================================")
         appendLog("[PakeQueue] 🏁 任务处理完成！成功: \(completedSuccessCount) 个，失败: \(completedFailureCount) 个")
+        logBuffer.flushNow()
     }
 
     private func runAndFinalizeTask(id: UUID, taskTitle: String, logPrefix: String) async {
@@ -167,6 +206,7 @@ public final class PakeBatchExecutor: ObservableObject {
         currentStageDetail = "正在检测工具链与生成参数..."
         tasks[startIndex].installedAppPath = nil
         tasks[startIndex].zipArchivePath = nil
+        tasks[startIndex].warnings = []
         tasks[startIndex].status = .running(startedAt: startTime)
 
         // 若 Pake 基础构建产物是中间 .app，则在临时暂存目录编译，避免在用户分发目录留下多余 .app
@@ -203,20 +243,26 @@ public final class PakeBatchExecutor: ObservableObject {
             tasks[currentIndex].installedAppPath = post.installedAppPath
             tasks[currentIndex].zipArchivePath = post.zipArchivePath
 
-            // 若用户勾选了 .app 但部署失败，且没有任何其他分发产物，则明确报错提醒改目录
-            if let installError = post.installError, post.finalOutputs.isEmpty {
-                tasks[currentIndex].status = .failure(
-                    message: installError,
-                    hint: "请检查目录写入权限，或在「输出与部署」页将应用部署目录改为免提权的 ~/Applications/Pake 后重试。"
-                )
-                appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 应用部署失败: \(installError)")
-                return
+            // 若用户勾选了 .app 但部署失败：无其他产物时直接标失败；有其他产物时记录告警并在横幅提示
+            if let installError = post.installError {
+                if post.finalOutputs.isEmpty {
+                    tasks[currentIndex].status = .failure(
+                        message: installError,
+                        hint: "请检查目录写入权限，或在「输出与部署」页将应用部署目录改为免提权的 ~/Applications/Pake 后重试。"
+                    )
+                    appendLog("\(logPrefix) ✖ 任务 [\(taskTitle)] 应用部署失败: \(installError)")
+                    logBuffer.flushNow()
+                    return
+                } else {
+                    tasks[currentIndex].warnings.append("\(installError)（其他分发包已正常生成；如需部署 .app，建议改用免提权的 ~/Applications/Pake）")
+                }
             }
 
             currentBuildStage = .completed
             currentStageDetail = "构建与部署全部完成"
             tasks[currentIndex].status = .success(outputs: post.finalOutputs, duration: duration)
             appendLog("\(logPrefix) ✔ 任务 [\(taskTitle)] 全部就绪 (耗时: \(String(format: "%.1f", duration))s)")
+            logBuffer.flushNow()
         case .failure(let error):
             if isCancellationRequested {
                 tasks[currentIndex].status = .idle
@@ -259,8 +305,13 @@ public final class PakeBatchExecutor: ObservableObject {
         panel.prompt = "导出"
 
         if panel.runModal() == .OK, let targetUrl = panel.url {
-            try? data.write(to: targetUrl)
-            appendLog("[PakeSuite] 💾 成功导出 \(suite.apps.count) 个应用配置至: \(targetUrl.path)")
+            do {
+                try data.write(to: targetUrl, options: .atomic)
+                appendLog("[PakeSuite] 💾 成功导出 \(suite.apps.count) 个应用配置至: \(targetUrl.path)")
+            } catch {
+                appendLog("[PakeSuite] ❌ 导出配置文件失败: \(error.localizedDescription)")
+            }
+            logBuffer.flushNow()
         }
     }
 
@@ -284,55 +335,81 @@ public final class PakeBatchExecutor: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        // 尝试以 JSON 解码
+        // 尝试以 JSON 解码（若以 { 或 [ 开头则视为 JSON，解析失败时直接报错而不降级生成垃圾 URL）
         if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
             let decoder = JSONDecoder()
             if let data = trimmed.data(using: .utf8) {
                 if let suite = try? decoder.decode(PakeTaskSuite.self, from: data) {
                     importConfigs(suite.apps)
                     appendLog("[PakeSuite] 📥 成功从套件配置导入 \(suite.apps.count) 个应用！")
+                    logBuffer.flushNow()
                     return
                 } else if let configs = try? decoder.decode([PakeConfig].self, from: data) {
                     importConfigs(configs)
                     appendLog("[PakeSuite] 📥 成功从配置数组导入 \(configs.count) 个应用！")
+                    logBuffer.flushNow()
                     return
                 } else if let importedTasks = try? decoder.decode([BatchTask].self, from: data) {
                     importConfigs(importedTasks.map { $0.config })
                     appendLog("[PakeSuite] 📥 成功从任务列表导入 \(importedTasks.count) 个应用！")
+                    logBuffer.flushNow()
+                    return
+                } else {
+                    let detail: String
+                    do {
+                        _ = try decoder.decode(PakeTaskSuite.self, from: data)
+                        detail = "未知 JSON 结构"
+                    } catch {
+                        detail = error.localizedDescription
+                    }
+                    appendLog("[PakeSuite] ❌ JSON 备份解析失败，已中止导入（未降级为 URL 列表）: \(detail)")
+                    logBuffer.flushNow()
                     return
                 }
             }
+            return
         }
 
-        // 降级为逐行 URL 文本解析
+        // 逐行 URL 文本解析（校验合法 host，过滤无效行）
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
         var newConfigs: [PakeConfig] = []
+        var skippedCount = 0
         for line in lines {
             let candidateUrl = line.contains("://") ? line : "https://\(line)"
+            guard let parsed = URL(string: candidateUrl),
+                  let host = parsed.host,
+                  !host.isEmpty,
+                  host.contains(".") || host == "localhost" else {
+                skippedCount += 1
+                continue
+            }
             var config = PakeConfig()
             config.url = candidateUrl
 
-            if let host = URL(string: candidateUrl)?.host {
-                let parts = host.components(separatedBy: ".").filter { $0 != "www" }
-                if let first = parts.first, !first.isEmpty {
-                    config.name = first.capitalized
-                }
+            let parts = host.components(separatedBy: ".").filter { $0 != "www" }
+            if let first = parts.first, !first.isEmpty {
+                config.name = first.capitalized
             }
             newConfigs.append(config)
         }
 
         if !newConfigs.isEmpty {
             importConfigs(newConfigs)
-            appendLog("[PakeSuite] 📥 成功从 URL 列表导入 \(newConfigs.count) 个网页！")
+            let skipNote = skippedCount > 0 ? "（已忽略 \(skippedCount) 行无效内容）" : ""
+            appendLog("[PakeSuite] 📥 成功从 URL 列表导入 \(newConfigs.count) 个网页\(skipNote)！")
+            logBuffer.flushNow()
+        } else if skippedCount > 0 {
+            appendLog("[PakeSuite] ⚠️ 未识别到有效网址（已忽略 \(skippedCount) 行无效内容）。")
+            logBuffer.flushNow()
         }
     }
 
     private func importConfigs(_ configs: [PakeConfig]) {
-        // 如果当前只有 1 个空白任务，则直接替换
-        if tasks.count == 1, tasks[0].config.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // 如果当前只有 1 个空白任务且未在构建中，则直接替换
+        if !isBatchRunning, tasks.count == 1, tasks[0].config.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             tasks.removeAll()
         }
 
@@ -342,7 +419,7 @@ public final class PakeBatchExecutor: ObservableObject {
     }
 
     private func appendLog(_ msg: String) {
-        batchLogs.append(msg)
+        logBuffer.append(msg)
         PakeLogStore.shared.append(msg, channel: .build)
     }
 }

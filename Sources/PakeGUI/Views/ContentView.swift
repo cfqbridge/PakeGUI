@@ -38,7 +38,7 @@ struct ContentView: View {
 
             // 底部折叠终端日志控制台
             ConsoleLogView(
-                logs: vm.batchExecutor.batchLogs,
+                logBuffer: vm.batchExecutor.logBuffer,
                 onClear: { vm.clearLogs() },
                 isExpanded: $vm.isLogExpanded
             )
@@ -476,7 +476,7 @@ struct ContentView: View {
 
                 LabeledContent("应用版本号") {
                     HStack(spacing: 10) {
-                        TextField("", text: $vm.batchExecutor.tasks[index].config.appVersion, prompt: Text(vm.envStatus?.pakeVersion ?? "3.18.0"))
+                        TextField("", text: $vm.batchExecutor.tasks[index].config.appVersion, prompt: Text(vm.envStatus?.pakeVersion ?? PakeConfig.fallbackPakeVersion))
                             .labelsHidden()
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 140)

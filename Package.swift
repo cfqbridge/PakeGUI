@@ -18,6 +18,11 @@ let package = Package(
             name: "PakeGUI",
             dependencies: [],
             path: "Sources/PakeGUI"
+        ),
+        .testTarget(
+            name: "PakeGUITests",
+            dependencies: ["PakeGUI"],
+            path: "Tests/PakeGUITests"
         )
     ]
 )

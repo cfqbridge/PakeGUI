@@ -2,11 +2,12 @@ import SwiftUI
 import AppKit
 
 struct ConsoleLogView: View {
-    let logs: [String]
+    @ObservedObject var logBuffer: PakeLogBuffer
     let onClear: () -> Void
     @Binding var isExpanded: Bool
 
     var body: some View {
+        let entries = logBuffer.entries
         VStack(spacing: 0) {
             // 控制台栏目头
             HStack(spacing: 8) {
@@ -25,8 +26,8 @@ struct ConsoleLogView: View {
                 }
                 .buttonStyle(.plain)
 
-                if !logs.isEmpty {
-                    Text("\(logs.count) 行")
+                if !entries.isEmpty {
+                    Text("\(entries.count) 行")
                         .font(.caption2)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -46,9 +47,9 @@ struct ConsoleLogView: View {
                     .buttonStyle(.borderless)
                     .help("构建日志已自动保存至 ~/Library/Logs/PakeGUI/，点击在访达中查看")
 
-                    if isExpanded && !logs.isEmpty {
+                    if isExpanded && !entries.isEmpty {
                         Button {
-                            PakeLogStore.shared.exportLogs(logs)
+                            PakeLogStore.shared.exportLogs(logBuffer.allLines)
                         } label: {
                             Label("导出", systemImage: "square.and.arrow.up")
                                 .font(.caption)
@@ -84,18 +85,18 @@ struct ConsoleLogView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
-                            if logs.isEmpty {
+                            if entries.isEmpty {
                                 Text("等待任务启动...")
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(.tertiary)
                                     .padding(.top, 12)
                             } else {
-                                ForEach(Array(logs.enumerated()), id: \.offset) { index, line in
-                                    Text(line)
+                                ForEach(entries) { entry in
+                                    Text(entry.text)
                                         .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(logColor(for: line))
+                                        .foregroundStyle(entry.kind.color)
                                         .textSelection(.enabled)
-                                        .id(index)
+                                        .id(entry.id)
                                 }
                             }
                         }
@@ -104,9 +105,9 @@ struct ConsoleLogView: View {
                     }
                     .frame(height: 160)
                     .background(Color(NSColor.textBackgroundColor))
-                    .onChange(of: logs.count) { _, newCount in
-                        if newCount > 0 {
-                            proxy.scrollTo(newCount - 1, anchor: .bottom)
+                    .onChange(of: entries.last?.id) { _, lastId in
+                        if let lastId {
+                            proxy.scrollTo(lastId, anchor: .bottom)
                         }
                     }
                 }
@@ -119,21 +120,8 @@ struct ConsoleLogView: View {
         )
     }
 
-    private func logColor(for line: String) -> Color {
-        if line.contains("✔") || line.contains("成功") || line.contains("Success") {
-            return .green
-        } else if line.contains("✖") || line.contains("错误") || line.contains("error") || line.contains("Error") || line.contains("failed") {
-            return .red
-        } else if line.contains("warning") || line.contains("警告") {
-            return .orange
-        } else if line.hasPrefix("[PakeGUI]") {
-            return .accentColor
-        }
-        return .primary
-    }
-
     private func copyLogsToClipboard() {
-        let text = logs.joined(separator: "\n")
+        let text = logBuffer.allLines.joined(separator: "\n")
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)

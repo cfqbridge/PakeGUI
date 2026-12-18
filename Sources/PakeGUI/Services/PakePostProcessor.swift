@@ -158,7 +158,7 @@ public enum PakePostProcessor {
             try? FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
             let appBaseName = appURL.deletingPathExtension().lastPathComponent
             let dmgURL = config.outputDir.appendingPathComponent("\(appBaseName).dmg")
-            let volumeName = config.dmgVolumeName ?? appBaseName
+            let volumeName = config.effectiveDmgVolumeName(fallback: appBaseName)
 
             if let dmgItem = await DmgBuilder.buildCustomDmg(
                 appURL: appURL,
@@ -249,24 +249,8 @@ public enum PakePostProcessor {
     }
 
     private static func runProcess(executable: String, arguments: [String]) async -> (code: Int32, stderr: String) {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-                let errPipe = Pipe()
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = errPipe
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errStr = String(data: errData, encoding: .utf8) ?? ""
-                    continuation.resume(returning: (process.terminationStatus, errStr))
-                } catch {
-                    continuation.resume(returning: (-1, error.localizedDescription))
-                }
-            }
-        }
+        let res = await ProcessRunner.run(executable: executable, arguments: arguments)
+        let err = res.launchError ?? res.stderrString
+        return (res.exitCode, err)
     }
 }

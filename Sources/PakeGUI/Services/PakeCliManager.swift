@@ -11,7 +11,13 @@ public final class PakeCliManager: ObservableObject {
     @Published public var noticeMessage: String? = nil
     @Published public var errorMessage: String? = nil
 
-    private var activeProcess: Process?
+    private var activeProcess: StreamingProcess?
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
     public enum UpgradeMethod: String, CaseIterable, Identifiable {
         case homebrew = "Homebrew 升级 (推荐: brew upgrade pake)"
@@ -34,9 +40,7 @@ public final class PakeCliManager: ObservableObject {
     public init() {}
 
     private func log(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        let timestamp = formatter.string(from: Date())
+        let timestamp = Self.timeFormatter.string(from: Date())
         let formatted = "[\(timestamp)] \(message)"
         consoleLogs.append(formatted)
         PakeLogStore.shared.append(formatted, channel: .cli)
@@ -97,69 +101,31 @@ public final class PakeCliManager: ObservableObject {
             }
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        process.environment = processEnv
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-
-        self.activeProcess = process
-
-        // 异步读取 stdout
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            let lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            Task { @MainActor [weak self] in
-                for line in lines {
-                    self?.log("[STDOUT] \(line)")
+        let runner = StreamingProcess(
+            executable: executablePath,
+            arguments: arguments,
+            environment: processEnv,
+            onStdoutLine: { [weak self] line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    self?.log("[STDOUT] \(trimmed)")
+                }
+            },
+            onStderrLine: { [weak self] line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    self?.log("[STDERR] \(trimmed)")
                 }
             }
-        }
+        )
 
-        // 异步读取 stderr
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            let lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            Task { @MainActor [weak self] in
-                for line in lines {
-                    self?.log("[STDERR] \(line)")
-                }
-            }
-        }
-
-        let (exitCode, remainingOut, remainingErr): (Int32, Data, Data) = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
-                    let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
-                    let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    continuation.resume(returning: (process.terminationStatus, tailOut, tailErr))
-                } catch {
-                    outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
-                    continuation.resume(returning: (-1, Data(), Data()))
-                }
-            }
-        }
-
-        if !remainingOut.isEmpty, let text = String(data: remainingOut, encoding: .utf8) {
-            for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                log("[STDOUT] \(line)")
-            }
-        }
-        if !remainingErr.isEmpty, let text = String(data: remainingErr, encoding: .utf8) {
-            for line in text.components(separatedBy: .newlines) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
-                log("[STDERR] \(line)")
-            }
+        self.activeProcess = runner
+        let runResult = await runner.runAndWait()
+        let exitCode = runResult.exitCode
+        if let launchErr = runResult.launchError {
+            log("❌ 启动进程失败: \(launchErr)")
         }
 
         self.activeProcess = nil
@@ -186,8 +152,8 @@ public final class PakeCliManager: ObservableObject {
     }
 
     public func stop() {
-        guard let p = activeProcess, p.isRunning else { return }
-        log("⏹️ 用户主动终止了当前维护进程 (PID: \(p.processIdentifier))...")
-        p.terminate()
+        guard let runner = activeProcess else { return }
+        log("⏹️ 用户主动终止了当前维护进程树 (PID: \(runner.pid))...")
+        runner.terminateTree()
     }
 }

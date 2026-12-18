@@ -40,10 +40,9 @@ public final class PakeExecutor: ObservableObject {
     /// 构建阶段变化回调
     public var onStageChange: ((BuildStage, String) -> Void)?
 
-    private var activeProcess: Process?
-    private var stdoutData = Data()
-    private var stderrResidual = ""
+    private var activeProcess: StreamingProcess?
     private var startTime: Date?
+    private var compilePhaseRank: Int = 0
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -58,11 +57,11 @@ public final class PakeExecutor: ObservableObject {
         logs.removeAll()
     }
 
-    /// 终止当前运行中的打包进程
+    /// 终止当前运行中的打包进程树（含 cargo/rustc/tauri 子进程）
     public func terminate() {
-        guard let process = activeProcess, process.isRunning else { return }
-        log("[PakeGUI] ⚠️ 收到用户中止指令，正在强制终止打包进程 (PID: \(process.processIdentifier))...")
-        process.terminate()
+        guard let runner = activeProcess else { return }
+        log("[PakeGUI] ⚠️ 收到用户中止指令，正在终止打包进程树 (PID: \(runner.pid))...")
+        runner.terminateTree()
     }
 
     /// 触发 Pake 构建任务
@@ -136,8 +135,7 @@ public final class PakeExecutor: ObservableObject {
 
         self.status = .running
         self.clearLogs()
-        self.stdoutData.removeAll()
-        self.stderrResidual = ""
+        self.compilePhaseRank = 0
 
         let effectiveWorkingDir = workingDirectory ?? config.outputDir
         let effectiveVersion = config.effectiveAppVersion(fallback: envStatus.pakeVersion)
@@ -173,124 +171,53 @@ public final class PakeExecutor: ObservableObject {
         // 确保编译工作目录存在
         try? FileManager.default.createDirectory(at: effectiveWorkingDir, withIntermediateDirectories: true)
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: pakeExecutable)
-        process.arguments = args
-        process.environment = PakeEnvironment.fullPathEnvironment
-        process.currentDirectoryURL = effectiveWorkingDir
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-
-        self.activeProcess = process
-
-        // 异步流式监听 stderr
-        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            Task { @MainActor [weak self] in
-                self?.handleStderrChunk(text)
-            }
-        }
-
-        // 异步监听 stdout
-        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            Task { @MainActor [weak self] in
-                self?.stdoutData.append(data)
-            }
-        }
-
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                do {
-                    try process.run()
-                    let pid = process.processIdentifier
-
-                    Task { @MainActor [weak self] in
-                        self?.onStageChange?(.compiling, "正在运行 Pake CLI 编译应用...")
-                        if config.verboseDebug {
-                            self?.log("[DEBUG] [进程启动成功] PID: \(pid)")
-                        }
-                    }
-
-                    process.waitUntilExit()
-
-                    // 清除 handle 避免泄漏
-                    stderrPipe.fileHandleForReading.readabilityHandler = nil
-                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
-
-                    // 读取剩余数据
-                    let remainingStdout = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    let remainingStderr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-
-                    Task { @MainActor [weak self] in
-                        guard let self = self else { return }
-                        if !remainingStderr.isEmpty, let text = String(data: remainingStderr, encoding: .utf8) {
-                            self.handleStderrChunk(text)
-                        }
-                        if !self.stderrResidual.isEmpty {
-                            self.log(self.stderrResidual)
-                            self.stderrResidual = ""
-                        }
-                        if !remainingStdout.isEmpty {
-                            self.stdoutData.append(remainingStdout)
-                        }
-
-                        let result = self.finalizeProcessExecution(config: config, exitCode: process.terminationStatus)
-                        self.activeProcess = nil
-                        continuation.resume(returning: result)
-                    }
-                } catch {
-                    stderrPipe.fileHandleForReading.readabilityHandler = nil
-                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
-
-                    Task { @MainActor [weak self] in
-                        guard let self = self else { return }
-                        self.activeProcess = nil
-                        let msg = "启动 Pake 进程失败: \(error.localizedDescription)"
-                        self.status = .failure(message: msg, hint: "请检查系统权限或 Pake 路径")
-                        self.log("[错误] \(msg)")
-                        if config.verboseDebug {
-                            self.log("[DEBUG] [异常堆栈] \(error)")
-                        }
-                        continuation.resume(returning: .failure(error))
-                    }
+        let runner = StreamingProcess(
+            executable: pakeExecutable,
+            arguments: args,
+            environment: PakeEnvironment.fullPathEnvironment,
+            workingDirectory: effectiveWorkingDir,
+            onStderrLine: { [weak self] line in
+                Task { @MainActor [weak self] in
+                    self?.log(line)
+                    self?.updateStageHintIfRelevant(from: line)
                 }
             }
-        }
-    }
+        )
 
-    private func handleStderrChunk(_ text: String) {
-        let combined = stderrResidual + text
-        let lines = combined.components(separatedBy: "\n")
-        if combined.hasSuffix("\n") {
-            stderrResidual = ""
-            for line in lines where !line.isEmpty {
-                log(line)
-                updateStageHintIfRelevant(from: line)
-            }
-        } else {
-            stderrResidual = lines.last ?? ""
-            for line in lines.dropLast() where !line.isEmpty {
-                log(line)
-                updateStageHintIfRelevant(from: line)
-            }
+        self.activeProcess = runner
+        onStageChange?(.compiling, "正在运行 Pake CLI 编译应用...")
+
+        let runResult = await runner.runAndWait()
+        self.activeProcess = nil
+
+        if let launchErr = runResult.launchError {
+            let msg = "启动 Pake 进程失败: \(launchErr)"
+            self.status = .failure(message: msg, hint: "请检查系统权限或 Pake 路径")
+            self.log("[错误] \(msg)")
+            return .failure(makeError(code: -1, message: msg, hint: "请检查系统权限或 Pake 路径"))
         }
+
+        return finalizeProcessExecution(
+            config: config,
+            stdoutData: runResult.stdout,
+            exitCode: runResult.exitCode
+        )
     }
 
     private func updateStageHintIfRelevant(from line: String) {
-        let lower = line.lowercased()
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 120 else { return }
-        if lower.contains("bundling") || lower.contains("package") || lower.contains("dmg") {
+        guard !trimmed.isEmpty, trimmed.count <= 140 else { return }
+        let lower = trimmed.lowercased()
+
+        // 按阶段单调递增（只进不退），避免 cargo 日志中 "Compiling package-xxx" 引起阶段反复跳动
+        if compilePhaseRank < 3, (lower.hasPrefix("bundling ") || lower.contains("running bundle_") || lower.contains("creating dmg") || lower.hasPrefix("finished ")) {
+            compilePhaseRank = 3
             onStageChange?(.compiling, "正在打包应用产物...")
-        } else if lower.contains("compiling") || lower.contains("building") {
+        } else if compilePhaseRank < 2, (lower.hasPrefix("compiling ") || lower.hasPrefix("building ") || lower.contains("cargo build")) {
+            compilePhaseRank = 2
             onStageChange?(.compiling, "正在编译 Rust / Tauri 组件...")
-        } else if lower.contains("downloading") || lower.contains("fetching") {
+        } else if compilePhaseRank < 1, (lower.hasPrefix("downloading ") || lower.hasPrefix("fetching ") || lower.contains("favicon")) {
+            compilePhaseRank = 1
             onStageChange?(.compiling, "正在拉取图标或构建依赖...")
         }
     }
@@ -302,7 +229,7 @@ public final class PakeExecutor: ObservableObject {
         onLogLine?(formattedLine)
     }
 
-    private func finalizeProcessExecution(config: PakeConfig, exitCode: Int32) -> Result<[PakeOutputItem], Error> {
+    private func finalizeProcessExecution(config: PakeConfig, stdoutData: Data, exitCode: Int32) -> Result<[PakeOutputItem], Error> {
         let duration = startTime.map { Date().timeIntervalSince($0) } ?? 0
         let formattedDuration = String(format: "%.2f", duration)
 

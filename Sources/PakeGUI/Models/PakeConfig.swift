@@ -87,6 +87,9 @@ public enum InjectValidationIssue: Equatable, Sendable {
 }
 
 public struct PakeConfig: Equatable, Sendable, Codable {
+    public static let fallbackPakeVersion = "3.22.0"
+    public static let defaultInstallDirectory = "/Applications/Pake"
+
     public var url: String
     public var name: String
     public var appVersion: String
@@ -387,7 +390,15 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         if let fb = fallback?.trimmingCharacters(in: .whitespacesAndNewlines), !fb.isEmpty {
             return fb
         }
-        return "3.18.0"
+        return Self.fallbackPakeVersion
+    }
+
+    /// 获取最终生效的 DMG 卷标名称（自动过滤纯空白字符串并回退至应用名）
+    public func effectiveDmgVolumeName(fallback appBaseName: String) -> String {
+        if let raw = dmgVolumeName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        return appBaseName
     }
 
     /// 构建传给 pake CLI 的命令行参数列表

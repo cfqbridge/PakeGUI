@@ -1,6 +1,36 @@
 import SwiftUI
 import AppKit
 
+/// 线程安全的图标缩略图缓存（按路径 + 修改时间缓存，避免列表重绘时重复读盘）
+private final class TaskIconImageCache: @unchecked Sendable {
+    static let shared = TaskIconImageCache()
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 128
+        return c
+    }()
+
+    func image(for rawPath: String?) -> NSImage? {
+        guard let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: raw) else {
+            return nil
+        }
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(raw)#\(Int64(mtime))" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let img = NSImage(contentsOfFile: raw) else {
+            return nil
+        }
+        cache.setObject(img, forKey: key)
+        return img
+    }
+}
+
 /// 为任务列表与窗口预览提供统一的应用图标缩略图：优先读取本地有效图标，否则生成 Mac 风格首字母渐变占位图标。
 struct TaskAppIconView: View {
     let iconPath: String?
@@ -8,12 +38,7 @@ struct TaskAppIconView: View {
     var size: CGFloat = 28
 
     private var validImage: NSImage? {
-        guard let raw = iconPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              FileManager.default.fileExists(atPath: raw) else {
-            return nil
-        }
-        return NSImage(contentsOfFile: raw)
+        TaskIconImageCache.shared.image(for: iconPath)
     }
 
     private var placeholderColors: [Color] {

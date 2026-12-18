@@ -35,6 +35,31 @@ struct ResultBannerView: View {
                     Spacer()
                 }
 
+                // 若存在部分环节告警（如 .app 部署受限于权限但分发包已生成），用醒目黄色条提示
+                if !task.warnings.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(task.warnings, id: \.self) { warning in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .padding(.top, 1)
+                                Text(warning)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                    )
+                }
+
                 // 若已部署 .app，显示专属启动卡片
                 if let installedPath = task.installedAppPath {
                     HStack(spacing: 10) {
