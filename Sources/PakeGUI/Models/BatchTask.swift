@@ -88,7 +88,7 @@ public struct BatchTask: Identifiable, Equatable, Sendable, Codable {
 
 /// 导出任务备份套件数据契约
 public struct PakeTaskSuite: Codable {
-    public static let currentAppVersion = "1.3.22.3"
+    public static let currentAppVersion = "1.3.23.1"
 
     public let suiteName: String
     public let appVersion: String

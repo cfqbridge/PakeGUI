@@ -97,6 +97,93 @@ struct AdvancedOptionsView: View {
                     Toggle("开启顶部菜单栏常驻 (系统托盘)", isOn: $config.showSystemTray)
                 }
 
+                if config.showSystemTray {
+                    LabeledContent {
+                        InfoPopoverButton(
+                            title: "启动时最小化到托盘 (--start-to-tray)",
+                            message: "应用启动时不弹出主窗口，直接静默驻留在顶部菜单栏托盘中，点击托盘图标或通过唤醒快捷键再呼出窗口。"
+                        )
+                    } label: {
+                        Toggle("启动时最小化到系统托盘 (--start-to-tray)", isOn: $config.startToTray)
+                    }
+
+                    LabeledContent("自定义托盘图标") {
+                        HStack(spacing: 8) {
+                            Button {
+                                chooseTrayIconFile()
+                            } label: {
+                                Label(config.systemTrayIconPath == nil ? "选择图标..." : "更换图标...", systemImage: "menubar.rectangle")
+                            }
+
+                            if let trayPath = config.systemTrayIconPath {
+                                Text(URL(fileURLWithPath: trayPath).lastPathComponent)
+                                    .font(.caption)
+                                    .foregroundStyle(FileManager.default.fileExists(atPath: trayPath) ? Color.secondary : Color.orange)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+
+                                Button(role: .destructive) {
+                                    config.systemTrayIconPath = nil
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("默认复用应用图标")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+
+                            InfoPopoverButton(
+                                title: "自定义托盘图标 (--system-tray-icon)",
+                                message: "可选（Pake V3.23+ 已修复 macOS 自定义托盘图标打包与校验）。推荐使用 32×32 或 64×64 透明背景 PNG 图标；若文件失效将自动回退。"
+                            )
+                        }
+                    }
+
+                    if let trayPath = config.systemTrayIconPath, !trayPath.isEmpty, !FileManager.default.fileExists(atPath: trayPath) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text("指定的托盘图标文件不存在，构建时将自动忽略该项并回退为默认图标。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                LabeledContent("全局唤醒快捷键") {
+                    HStack(spacing: 8) {
+                        TextField("", text: Binding(
+                            get: { config.activationShortcut ?? "" },
+                            set: { config.activationShortcut = $0.isEmpty ? nil : $0 }
+                        ), prompt: Text("留空禁用，如 CmdOrCtrl+Shift+P"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(maxWidth: 220)
+
+                        Menu("预设") {
+                            Button("CmdOrCtrl+Shift+P") { config.activationShortcut = "CmdOrCtrl+Shift+P" }
+                            Button("CmdOrCtrl+Shift+K") { config.activationShortcut = "CmdOrCtrl+Shift+K" }
+                            Button("Option+Space") { config.activationShortcut = "Option+Space" }
+                            Button("CmdOrCtrl+Option+G") { config.activationShortcut = "CmdOrCtrl+Option+G" }
+                            Divider()
+                            Button("清除快捷键", role: .destructive) { config.activationShortcut = nil }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .font(.caption)
+                        .fixedSize()
+
+                        InfoPopoverButton(
+                            title: "全局唤醒快捷键 (--activation-shortcut)",
+                            message: "注册系统级快捷键随时唤出或隐藏该应用窗口（适合 AI 助手、词典、便签等高频工具）。使用 Tauri 快捷键语法，如 CmdOrCtrl+Shift+P、Option+Space。"
+                        )
+                    }
+                }
+
                 LabeledContent("初始页面缩放比例") {
                     HStack(spacing: 10) {
                         Slider(
@@ -123,6 +210,58 @@ struct AdvancedOptionsView: View {
                         InfoPopoverButton(
                             title: "初始页面缩放比例 (--zoom)",
                             message: "设置网页启动时的默认缩放比例（范围 50% ~ 200%）。紧凑小窗可设为 85%~90% 容纳更多内容，高分屏阅读可设为 110%~125%。"
+                        )
+                    }
+                }
+            }
+
+            Section("系统权限与下载目录") {
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "允许访问摄像头 (--camera)",
+                        message: "macOS 专属：在应用 Info.plist 中声明摄像头使用权限，适用于视频会议、扫码或支持视频通话的网页应用。"
+                    )
+                } label: {
+                    Toggle("允许应用请求摄像头权限 (--camera)", isOn: $config.enableCamera)
+                }
+
+                LabeledContent {
+                    InfoPopoverButton(
+                        title: "允许访问麦克风 (--microphone)",
+                        message: "macOS 专属：在应用 Info.plist 中声明麦克风使用权限，适用于语音 AI（ChatGPT / Gemini 语音）、在线会议与语音输入类站点。"
+                    )
+                } label: {
+                    Toggle("允许应用请求麦克风权限 (--microphone)", isOn: $config.enableMicrophone)
+                }
+
+                LabeledContent("应用默认下载目录") {
+                    HStack(spacing: 8) {
+                        TextField("", text: Binding(
+                            get: { config.downloadDir ?? "" },
+                            set: { config.downloadDir = $0.isEmpty ? nil : $0 }
+                        ), prompt: Text("默认系统下载目录 (~/Downloads)"))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+
+                        Button("选择...") {
+                            chooseDownloadDirectory()
+                        }
+                        .fixedSize()
+
+                        if let dl = config.downloadDir, !dl.isEmpty {
+                            Button(role: .destructive) {
+                                config.downloadDir = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        InfoPopoverButton(
+                            title: "应用默认下载目录 (--download-dir)",
+                            message: "为该网页应用指定独立的文件下载保存目录（支持绝对路径或 ~/path）；留空则沿用 macOS 系统默认的「下载」目录。"
                         )
                     }
                 }
@@ -306,6 +445,39 @@ struct AdvancedOptionsView: View {
 
         if panel.runModal() == .OK, let url = panel.url {
             config.injectFilePath = url.path
+        }
+    }
+
+    private func chooseTrayIconFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .icns]
+        panel.message = "请选择用于 macOS 菜单栏托盘的图标文件（推荐透明背景 PNG）"
+        panel.prompt = "选取"
+
+        if panel.runModal() == .OK, let url = panel.url {
+            config.systemTrayIconPath = url.path
+        }
+    }
+
+    private func chooseDownloadDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.message = "请选择该应用默认的文件下载保存目录"
+        panel.prompt = "选择此目录"
+
+        if let current = config.downloadDir?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty {
+            let expanded = (current as NSString).expandingTildeInPath
+            panel.directoryURL = URL(fileURLWithPath: expanded)
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            config.downloadDir = url.path
         }
     }
 

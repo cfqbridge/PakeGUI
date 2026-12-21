@@ -58,6 +58,70 @@ final class PakeGUICoreTests: XCTestCase {
         XCTAssertEqual(args.last, "--json")
     }
 
+    func testPake323NewOptionsAndTrayGuards() throws {
+        // 创建临时托盘图标文件验证存在性校验
+        let tempIcon = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("pakegui_tray_test_\(UUID().uuidString).png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: tempIcon)
+        defer { try? FileManager.default.removeItem(at: tempIcon) }
+
+        // 1. 开启托盘 + 新选项全启用
+        let enabledCfg = PakeConfig(
+            url: "https://meet.example.com",
+            name: "Meet",
+            showSystemTray: true,
+            startToTray: true,
+            systemTrayIconPath: tempIcon.path,
+            enableCamera: true,
+            enableMicrophone: true,
+            downloadDir: "~/Downloads/Meet",
+            activationShortcut: "CmdOrCtrl+Shift+M"
+        )
+        let args = enabledCfg.buildArguments(defaultVersion: "3.23.0")
+        XCTAssertTrue(args.contains("--show-system-tray"))
+        XCTAssertTrue(args.contains("--start-to-tray"))
+        XCTAssertTrue(args.contains("--system-tray-icon"))
+        XCTAssertTrue(args.contains(tempIcon.path))
+        XCTAssertTrue(args.contains("--camera"))
+        XCTAssertTrue(args.contains("--microphone"))
+        XCTAssertTrue(args.contains("--download-dir"))
+        XCTAssertTrue(args.contains("~/Downloads/Meet"))
+        XCTAssertTrue(args.contains("--activation-shortcut"))
+        XCTAssertTrue(args.contains("CmdOrCtrl+Shift+M"))
+
+        // 2. 未开启 showSystemTray 时，不应传入托盘子参数
+        let trayOffCfg = PakeConfig(
+            url: "https://example.com",
+            showSystemTray: false,
+            startToTray: true,
+            systemTrayIconPath: tempIcon.path
+        )
+        let offArgs = trayOffCfg.buildArguments(defaultVersion: "3.23.0")
+        XCTAssertFalse(offArgs.contains("--show-system-tray"))
+        XCTAssertFalse(offArgs.contains("--start-to-tray"))
+        XCTAssertFalse(offArgs.contains("--system-tray-icon"))
+
+        // 3. 托盘图标路径不存在时自动过滤，防止构建期报错
+        let missingIconCfg = PakeConfig(
+            url: "https://example.com",
+            showSystemTray: true,
+            systemTrayIconPath: "/nonexistent/path/tray.png"
+        )
+        let missingArgs = missingIconCfg.buildArguments(defaultVersion: "3.23.0")
+        XCTAssertTrue(missingArgs.contains("--show-system-tray"))
+        XCTAssertFalse(missingArgs.contains("--system-tray-icon"))
+
+        // 4. Codable 往返保留全部新字段
+        let encoded = try JSONEncoder().encode(enabledCfg)
+        let decoded = try JSONDecoder().decode(PakeConfig.self, from: encoded)
+        XCTAssertEqual(decoded.startToTray, true)
+        XCTAssertEqual(decoded.systemTrayIconPath, tempIcon.path)
+        XCTAssertEqual(decoded.enableCamera, true)
+        XCTAssertEqual(decoded.enableMicrophone, true)
+        XCTAssertEqual(decoded.downloadDir, "~/Downloads/Meet")
+        XCTAssertEqual(decoded.activationShortcut, "CmdOrCtrl+Shift+M")
+    }
+
     func testPakeCliTargetAndStagingRules() {
         // 仅原生默认 DMG -> 直出 dmg，不使用暂存目录
         let nativeDmg = PakeConfig(outputApp: false, outputDmg: true, outputZip: false, dmgStyle: .pakeDefault)

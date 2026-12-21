@@ -87,7 +87,7 @@ public enum InjectValidationIssue: Equatable, Sendable {
 }
 
 public struct PakeConfig: Equatable, Sendable, Codable {
-    public static let fallbackPakeVersion = "3.22.0"
+    public static let fallbackPakeVersion = "3.23.0"
     public static let defaultInstallDirectory = "/Applications/Pake"
 
     public var url: String
@@ -106,6 +106,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
 
     // MARK: - 高级特性与网页注入
     public var showSystemTray: Bool
+    public var startToTray: Bool
+    public var systemTrayIconPath: String?
     public var newWindow: Bool
     public var exitOnClose: Bool
     public var noRestoreLastUrl: Bool
@@ -115,6 +117,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     public var multiWindow: Bool
     public var forceInternalNavigation: Bool
     public var navigationButtons: Bool
+    public var enableCamera: Bool
+    public var enableMicrophone: Bool
+    public var downloadDir: String?
+    public var activationShortcut: String?
     public var zoom: Int
     public var userAgent: String?
     public var injectFilePath: String?
@@ -180,6 +186,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
 
     public var hasCustomAdvancedSettings: Bool {
         showSystemTray ||
+        startToTray ||
+        (systemTrayIconPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         !newWindow ||
         exitOnClose ||
         noRestoreLastUrl ||
@@ -189,6 +197,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         multiWindow ||
         forceInternalNavigation ||
         navigationButtons ||
+        enableCamera ||
+        enableMicrophone ||
+        (downloadDir?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
+        (activationShortcut?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         zoom != 100 ||
         (userAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
         (injectFilePath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ||
@@ -210,6 +222,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         outputDir: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads"),
         verboseDebug: Bool = true,
         showSystemTray: Bool = false,
+        startToTray: Bool = false,
+        systemTrayIconPath: String? = nil,
         newWindow: Bool = true,
         exitOnClose: Bool = false,
         noRestoreLastUrl: Bool = false,
@@ -219,6 +233,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         multiWindow: Bool = false,
         forceInternalNavigation: Bool = false,
         navigationButtons: Bool = false,
+        enableCamera: Bool = false,
+        enableMicrophone: Bool = false,
+        downloadDir: String? = nil,
+        activationShortcut: String? = nil,
         zoom: Int = 100,
         userAgent: String? = nil,
         injectFilePath: String? = nil,
@@ -243,6 +261,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.outputDir = outputDir
         self.verboseDebug = verboseDebug
         self.showSystemTray = showSystemTray
+        self.startToTray = startToTray
+        self.systemTrayIconPath = systemTrayIconPath
         self.newWindow = newWindow
         self.exitOnClose = exitOnClose
         self.noRestoreLastUrl = noRestoreLastUrl
@@ -252,6 +272,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.multiWindow = multiWindow
         self.forceInternalNavigation = forceInternalNavigation
         self.navigationButtons = navigationButtons
+        self.enableCamera = enableCamera
+        self.enableMicrophone = enableMicrophone
+        self.downloadDir = downloadDir
+        self.activationShortcut = activationShortcut
         self.zoom = min(max(zoom, 50), 200)
         self.userAgent = userAgent
         self.injectFilePath = injectFilePath
@@ -266,8 +290,9 @@ public struct PakeConfig: Equatable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey {
         case url, name, appVersion, iconPath, width, height
         case hideTitleBar, darkMode, outputApp, outputDmg, outputZip, outputDir, verboseDebug
-        case showSystemTray, newWindow, exitOnClose, noRestoreLastUrl, enableFind
+        case showSystemTray, startToTray, systemTrayIconPath, newWindow, exitOnClose, noRestoreLastUrl, enableFind
         case alwaysOnTop, multiInstance, multiWindow, forceInternalNavigation, navigationButtons
+        case enableCamera, enableMicrophone, downloadDir, activationShortcut
         case zoom, userAgent, injectFilePath, customCss, isAdvancedExpanded
         case installDirectory, dmgStyle, customDmgBackgroundPath, dmgVolumeName
         // 旧版 JSON 备份向后兼容字段（仅用于反序列化迁移）
@@ -290,6 +315,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         try c.encode(outputDir, forKey: .outputDir)
         try c.encode(verboseDebug, forKey: .verboseDebug)
         try c.encode(showSystemTray, forKey: .showSystemTray)
+        try c.encode(startToTray, forKey: .startToTray)
+        try c.encodeIfPresent(systemTrayIconPath, forKey: .systemTrayIconPath)
         try c.encode(newWindow, forKey: .newWindow)
         try c.encode(exitOnClose, forKey: .exitOnClose)
         try c.encode(noRestoreLastUrl, forKey: .noRestoreLastUrl)
@@ -299,6 +326,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         try c.encode(multiWindow, forKey: .multiWindow)
         try c.encode(forceInternalNavigation, forKey: .forceInternalNavigation)
         try c.encode(navigationButtons, forKey: .navigationButtons)
+        try c.encode(enableCamera, forKey: .enableCamera)
+        try c.encode(enableMicrophone, forKey: .enableMicrophone)
+        try c.encodeIfPresent(downloadDir, forKey: .downloadDir)
+        try c.encodeIfPresent(activationShortcut, forKey: .activationShortcut)
         try c.encode(zoom, forKey: .zoom)
         try c.encodeIfPresent(userAgent, forKey: .userAgent)
         try c.encodeIfPresent(injectFilePath, forKey: .injectFilePath)
@@ -327,6 +358,8 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.outputDir = decodedOutputDir
         self.verboseDebug = try c.decodeIfPresent(Bool.self, forKey: .verboseDebug) ?? true
         self.showSystemTray = try c.decodeIfPresent(Bool.self, forKey: .showSystemTray) ?? false
+        self.startToTray = try c.decodeIfPresent(Bool.self, forKey: .startToTray) ?? false
+        self.systemTrayIconPath = try c.decodeIfPresent(String.self, forKey: .systemTrayIconPath)
         self.newWindow = try c.decodeIfPresent(Bool.self, forKey: .newWindow) ?? true
         self.exitOnClose = try c.decodeIfPresent(Bool.self, forKey: .exitOnClose) ?? false
         self.noRestoreLastUrl = try c.decodeIfPresent(Bool.self, forKey: .noRestoreLastUrl) ?? false
@@ -336,6 +369,10 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         self.multiWindow = try c.decodeIfPresent(Bool.self, forKey: .multiWindow) ?? false
         self.forceInternalNavigation = try c.decodeIfPresent(Bool.self, forKey: .forceInternalNavigation) ?? false
         self.navigationButtons = try c.decodeIfPresent(Bool.self, forKey: .navigationButtons) ?? false
+        self.enableCamera = try c.decodeIfPresent(Bool.self, forKey: .enableCamera) ?? false
+        self.enableMicrophone = try c.decodeIfPresent(Bool.self, forKey: .enableMicrophone) ?? false
+        self.downloadDir = try c.decodeIfPresent(String.self, forKey: .downloadDir)
+        self.activationShortcut = try c.decodeIfPresent(String.self, forKey: .activationShortcut)
         let decodedZoom = try c.decodeIfPresent(Int.self, forKey: .zoom) ?? 100
         self.zoom = min(max(decodedZoom, 50), 200)
         self.userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent)
@@ -447,9 +484,18 @@ public struct PakeConfig: Equatable, Sendable, Codable {
             args.append("--dark-mode")
         }
 
-        // 高级特性：菜单栏托盘
+        // 高级特性：菜单栏托盘及其子选项
         if showSystemTray {
             args.append("--show-system-tray")
+            if startToTray {
+                args.append("--start-to-tray")
+            }
+            if let trayIcon = systemTrayIconPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !trayIcon.isEmpty,
+               FileManager.default.fileExists(atPath: trayIcon) {
+                args.append("--system-tray-icon")
+                args.append(trayIcon)
+            }
         }
 
         // 高级特性：支持第三方 SSO 登录弹窗跨窗口
@@ -496,6 +542,26 @@ public struct PakeConfig: Equatable, Sendable, Codable {
         // 高级特性：在 macOS 标题栏显示原生前进/后退导航按钮（Pake V3.22+）
         if navigationButtons {
             args.append("--navigation-buttons")
+        }
+
+        // 高级特性：macOS 媒体权限（摄像头 / 麦克风）
+        if enableCamera {
+            args.append("--camera")
+        }
+        if enableMicrophone {
+            args.append("--microphone")
+        }
+
+        // 高级特性：自定义应用下载目录
+        if let dlDir = downloadDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dlDir.isEmpty {
+            args.append("--download-dir")
+            args.append(dlDir)
+        }
+
+        // 高级特性：全局唤醒快捷键
+        if let shortcut = activationShortcut?.trimmingCharacters(in: .whitespacesAndNewlines), !shortcut.isEmpty {
+            args.append("--activation-shortcut")
+            args.append(shortcut)
         }
 
         // 高级特性：初始页面缩放比例 (50~200%，默认 100% 不额外传参)
